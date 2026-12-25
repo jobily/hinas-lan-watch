@@ -22,5 +22,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create pigallery-4.0.0 --title "PiGallery2 4.0.0 arm64 image" --notes "ARM64 image for offline docker load"
-          gh release upload pigallery-4.0.0 pigallery2_4.0.0_arm64.tar.gz
+          gh release create pigallery-4.0.0 --repo ${{ github.repository }} --title "PiGallery2 4.0.0 arm64 image" --notes "ARM64 image for offline docker load"
+          gh release upload pigallery-4.0.0 pigallery2_4.0.0_arm64.tar.gz --repo ${{ github.repository }}
