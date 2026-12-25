@@ -1,0 +1,26 @@
+name: Export PiGallery2 ARM64
+on:
+  push:
+    paths:
+      - '.github/workflows/pg-export.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull arm64 image
+        run: docker pull --platform linux/arm64 bpatrik/pigallery2:4.0.0
+      - name: Save image tar.gz
+        run: |
+          docker save bpatrik/pigallery2:4.0.0 | gzip -1 > pigallery2_4.0.0_arm64.tar.gz
+          ls -lh pigallery2_4.0.0_arm64.tar.gz
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create pigallery-4.0.0 --title "PiGallery2 4.0.0 arm64 image" --notes "ARM64 image for offline docker load"
+          gh release upload pigallery-4.0.0 pigallery2_4.0.0_arm64.tar.gz
