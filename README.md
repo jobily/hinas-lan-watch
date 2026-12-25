@@ -1,2 +1,4 @@
 # hinas-lan-watch
-Rust LAN device monitor for HiNAS box (Web UI, rename, online/offline history)
+
+Zero-dependency Rust LAN monitor for HiNAS (aarch64).
+Web UI on port 18090: online/offline tracking, history sessions, custom device names.

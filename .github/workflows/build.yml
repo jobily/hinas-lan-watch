@@ -1,0 +1,28 @@
+name: build-aarch64
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Rust target
+        run: rustup target add aarch64-unknown-linux-musl
+      - name: Build static binary
+        run: |
+          mkdir -p dist
+          rustc --edition 2021 -O -C strip=symbols -C linker=rust-lld --target aarch64-unknown-linux-musl src/main.rs -o dist/lan_watch
+          ls -lh dist/lan_watch
+          file dist/lan_watch
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.$(date +%s)"
+          gh release create "$TAG" dist/lan_watch --title "lan_watch $TAG" --notes "Static aarch64-musl build of lan_watch" --latest
