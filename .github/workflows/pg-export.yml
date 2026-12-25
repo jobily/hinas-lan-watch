@@ -12,15 +12,20 @@ jobs:
   export:
     runs-on: ubuntu-latest
     steps:
-      - name: Pull arm64 image
-        run: docker pull --platform linux/arm64 bpatrik/pigallery2:4.0.0
-      - name: Save image tar.gz
+      - name: Pull arm64 image by digest
         run: |
-          docker save bpatrik/pigallery2:4.0.0 | gzip -1 > pigallery2_4.0.0_arm64.tar.gz
+          set -euxo pipefail
+          docker pull --platform linux/arm64 bpatrik/pigallery2:4.0.0
+          IMG_ID=$(docker image inspect bpatrik/pigallery2:4.0.0 --format '{{.Id}}')
+          echo "IMAGE_ID=$IMG_ID"
+          docker image inspect bpatrik/pigallery2:4.0.0 --format '{{.Os}}/{{.Architecture}}'
+          docker save "$IMG_ID" | gzip -1 > pigallery2_4.0.0_arm64.tar.gz
           ls -lh pigallery2_4.0.0_arm64.tar.gz
+          test $(stat -c%s pigallery2_4.0.0_arm64.tar.gz) -gt 50000000
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          gh release delete pigallery-4.0.0 --repo ${{ github.repository }} --yes --cleanup-tag || true
           gh release create pigallery-4.0.0 --repo ${{ github.repository }} --title "PiGallery2 4.0.0 arm64 image" --notes "ARM64 image for offline docker load"
           gh release upload pigallery-4.0.0 pigallery2_4.0.0_arm64.tar.gz --repo ${{ github.repository }}
