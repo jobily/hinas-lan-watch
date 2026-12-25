@@ -12,20 +12,24 @@ jobs:
   export:
     runs-on: ubuntu-latest
     steps:
-      - name: Pull arm64 image by digest
+      - name: Export arm64 image with crane
         run: |
           set -euxo pipefail
-          docker pull --platform linux/arm64 bpatrik/pigallery2:4.0.0
-          IMG_ID=$(docker image inspect bpatrik/pigallery2:4.0.0 --format '{{.Id}}')
-          echo "IMAGE_ID=$IMG_ID"
-          docker image inspect bpatrik/pigallery2:4.0.0 --format '{{.Os}}/{{.Architecture}}'
-          docker save "$IMG_ID" | gzip -1 > pigallery2_4.0.0_arm64.tar.gz
+          curl -fsSL -o crane.tgz https://github.com/google/go-containerregistry/releases/latest/download/go-containerregistry_Linux_x86_64.tar.gz
+          tar -xzf crane.tgz
+          chmod +x crane
+          ./crane version
+          ./crane pull --platform linux/arm64 bpatrik/pigallery2:4.0.0 pg_arm64.tar
+          gzip -1 pg_arm64.tar
+          mv pg_arm64.tar.gz pigallery2_4.0.0_arm64.tar.gz
           ls -lh pigallery2_4.0.0_arm64.tar.gz
           test $(stat -c%s pigallery2_4.0.0_arm64.tar.gz) -gt 50000000
+          sha256sum pigallery2_4.0.0_arm64.tar.gz > pigallery2_4.0.0_arm64.tar.gz.sha256
+          cat pigallery2_4.0.0_arm64.tar.gz.sha256
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete pigallery-4.0.0 --repo ${{ github.repository }} --yes --cleanup-tag || true
           gh release create pigallery-4.0.0 --repo ${{ github.repository }} --title "PiGallery2 4.0.0 arm64 image" --notes "ARM64 image for offline docker load"
-          gh release upload pigallery-4.0.0 pigallery2_4.0.0_arm64.tar.gz --repo ${{ github.repository }}
+          gh release upload pigallery-4.0.0 pigallery2_4.0.0_arm64.tar.gz pigallery2_4.0.0_arm64.tar.gz.sha256 --repo ${{ github.repository }}
