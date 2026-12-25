@@ -796,7 +796,7 @@ fn main() {
         let interval = cfg.interval;
         thread::spawn(move || loop {
             run_scan(&st, &subnet, &data_path);
-            let (lock, cvar) = &**trig;
+            let (lock, cvar) = &*trig;
             let guard = lock.lock().unwrap();
             let _ = cvar.wait_timeout(guard, Duration::from_secs(interval)).unwrap();
         });
