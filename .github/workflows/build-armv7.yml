@@ -1,0 +1,34 @@
+name: build-armv7
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-armv7.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Rust target
+        run: rustup target add armv7-unknown-linux-musleabihf
+      - name: Build static armv7 binary
+        run: |
+          set -euxo pipefail
+          mkdir -p dist
+          rustc --edition 2021 -O -C strip=symbols -C linker=rust-lld --target armv7-unknown-linux-musleabihf src/main.rs -o dist/lan_watch
+          ls -lh dist/lan_watch
+          file dist/lan_watch
+          readelf -h dist/lan_watch
+          test $(stat -c%s dist/lan_watch) -gt 200000
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete lan-watch-armv7 --repo ${{ github.repository }} --yes --cleanup-tag || true
+          gh release create lan-watch-armv7 --repo ${{ github.repository }} --title "lan_watch armv7 musl static" --notes "Static armv7-musleabihf build of lan_watch (for OneCloud / S805 32-bit ARM)" --latest=false
+          gh release upload lan-watch-armv7 dist/lan_watch --repo ${{ github.repository }}
