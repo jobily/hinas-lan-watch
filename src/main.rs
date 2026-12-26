@@ -2502,7 +2502,8 @@ fn sys_overview_json() -> String {
         let mnt = parts[mnt_idx..].join(" ");
         let pseudo = ["tmpfs", "devtmpfs", "proc", "sysfs", "cgroup", "securityfs", "debugfs", "pstore", "configfs", "fusectl", "mqueue", "hugetlbfs", "tracefs", "autofs", "binfmt_misc", "bpf", "efivarfs", "nsfs", "devpts", "ramfs", "squashfs"];
         if pseudo.contains(&fstype) { continue; }
-        if mnt.starts_with("/sys") || mnt.starts_with("/proc") || mnt.starts_with("/dev") || mnt.starts_with("/run") || mnt.contains("/docker/overlay2/") { continue; }
+        if mnt.starts_with("/sys") || mnt.starts_with("/proc") || mnt.starts_with("/dev") || mnt.starts_with("/run") || mnt.contains("/docker/") || mnt.contains("/containers/") { continue; }
+        if fstype == "overlay" && mnt != "/" { continue; }
         if !seen_mounts.insert(mnt.clone()) { continue; }
         let pct: f64 = pct_str.trim_end_matches('%').parse().unwrap_or(0.0);
         if dcount > 0 { disks_json.push(','); }
