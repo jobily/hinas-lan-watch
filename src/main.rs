@@ -562,6 +562,10 @@ fn handle_client(mut stream: TcpStream, st: &Arc<Mutex<AppState>>, cfg: &Config,
         handle_wg_api(&mut stream, method.as_str(), &path, &query, &body_str);
         return;
     }
+    if path.starts_with("/api/sys/") {
+        handle_sys_api(&mut stream, method.as_str(), &path, &query);
+        return;
+    }
 
     match (method.as_str(), path.as_str()) {
         ("GET", "/") => {
@@ -2224,6 +2228,456 @@ fn query_get(q: &str, key: &str) -> String {
     String::new()
 }
 
+// ---------------- System Monitor ----------------
+fn read_trim(path: &str) -> String {
+    fs::read(path)
+        .map(|b| {
+            let s = String::from_utf8_lossy(&b);
+            s.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn jstr(s: &str) -> String {
+    format!("\"{}\"", json_esc(s))
+}
+
+fn num2(v: f64) -> String {
+    format!("{:.1}", v)
+}
+
+// returns Vec of (idle, total) jiffies; index 0 is aggregate, 1.. are individual cores
+fn read_cpu_jiffies() -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    let txt = fs::read_to_string("/proc/stat").unwrap_or_default();
+    for line in txt.lines() {
+        if !line.starts_with("cpu") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts[0] == "cpu" || parts[0][3..].chars().all(|c| c.is_ascii_digit()) {
+            if parts.len() < 5 {
+                continue;
+            }
+            let vals: Vec<u64> = parts[1..].iter().filter_map(|v| v.parse::<u64>().ok()).collect();
+            let total: u64 = vals.iter().sum();
+            let idle = vals.get(3).copied().unwrap_or(0) + vals.get(4).copied().unwrap_or(0);
+            if parts[0] == "cpu" {
+                if out.is_empty() {
+                    out.push((idle, total));
+                } else {
+                    out.insert(0, (idle, total));
+                }
+            } else {
+                out.push((idle, total));
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push((0, 0));
+    }
+    out
+}
+
+struct RawProc {
+    pid: i32,
+    comm: String,
+    state: String,
+    jiffies: u64,
+    rss_pages: u64,
+    threads: u64,
+    cmdline: String,
+}
+
+fn snapshot_procs() -> Vec<RawProc> {
+    let mut list = Vec::new();
+    let rd = match fs::read_dir("/proc") {
+        Ok(r) => r,
+        Err(_) => return list,
+    };
+    for entry in rd.flatten() {
+        let fname = entry.file_name().to_string_lossy().to_string();
+        if !fname.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let pid: i32 = match fname.parse() {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let stat = match fs::read_to_string(format!("/proc/{}/stat", pid)) {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let lp = match stat.rfind(')') {
+            Some(p) => p,
+            Err(_) => continue,
+        };
+        let rp = match stat.find('(') {
+            Some(p) => p,
+            Err(_) => continue,
+        };
+        if lp <= rp {
+            continue;
+        }
+        let comm = stat[rp + 1..lp].to_string();
+        let rest: Vec<&str> = stat[lp + 1..].split_whitespace().collect();
+        if rest.len() < 22 {
+            continue;
+        }
+        let state = rest[0].to_string();
+        let utime: u64 = rest[11].parse().unwrap_or(0);
+        let stime: u64 = rest[12].parse().unwrap_or(0);
+        let threads: u64 = rest[17].parse().unwrap_or(0);
+        let rss_pages: u64 = rest[21].parse::<i64>().unwrap_or(0).max(0) as u64;
+        let cmd_raw = fs::read(format!("/proc/{}/cmdline", pid)).unwrap_or_default();
+        let cmdline = String::from_utf8_lossy(&cmd_raw).replace('\0', " ").trim().to_string();
+        list.push(RawProc { pid, comm, state, jiffies: utime + stime, rss_pages, threads, cmdline });
+    }
+    list
+}
+
+fn handle_sys_api(stream: &mut TcpStream, method: &str, path: &str, _query: &str) {
+    match (method, path) {
+        ("GET", "/api/sys/overview") => api_json(stream, "200 OK", &sys_overview_json()),
+        _ => api_json(stream, "404 Not Found", &j_err("not found")),
+    }
+}
+
+fn sys_overview_json() -> String {
+    let page_size: f64 = run_cmd("getconf", &["PAGESIZE"]).1.trim().parse::<f64>().unwrap_or(4096.0);
+
+    // --- sample t1 ---
+    let cpu1 = read_cpu_jiffies();
+    let p1 = snapshot_procs();
+    let mut p1_map: HashMap<i32, u64> = HashMap::new();
+    for p in &p1 {
+        p1_map.insert(p.pid, p.jiffies);
+    }
+    thread::sleep(Duration::from_millis(300));
+    // --- sample t2 ---
+    let cpu2 = read_cpu_jiffies();
+    let p2 = snapshot_procs();
+    let mem2 = read_meminfo();
+
+    // CPU overall and cores
+    let (idle1, tot1) = cpu1.get(0).copied().unwrap_or((0, 0));
+    let (idle2, tot2) = cpu2.get(0).copied().unwrap_or((0, 0));
+    let dtot = tot2.saturating_sub(tot1);
+    let didle = idle2.saturating_sub(idle1);
+    let cpu_pct = if dtot > 0 { (100.0 * (dtot - didle.min(dtot)) as f64 / dtot as f64).max(0.0).min(100.0) } else { 0.0 };
+    let ncores = cpu2.len().saturating_sub(1).max(1);
+    let mut cores_pct = String::from("[");
+    for i in 1..cpu2.len() {
+        let (ci1, ct1) = cpu1.get(i).copied().unwrap_or((0, 0));
+        let (ci2, ct2) = cpu2[i];
+        let dt = ct2.saturating_sub(ct1);
+        let di = ci2.saturating_sub(ci1);
+        let cp = if dt > 0 { (100.0 * (dt - di.min(dt)) as f64 / dt as f64).max(0.0).min(100.0) } else { 0.0 };
+        if i > 1 { cores_pct.push(','); }
+        cores_pct.push_str(&num2(cp));
+    }
+    cores_pct.push(']');
+
+    // Load avg
+    let loadavg = read_trim("/proc/loadavg");
+    let lparts: Vec<&str> = loadavg.split_whitespace().collect();
+    let load1: f64 = lparts.get(0).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+    let load5: f64 = lparts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+    let load15: f64 = lparts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+
+    // Frequencies
+    let mut freqs = Vec::new();
+    let mut max_freq = 0.0f64;
+    for c in 0..ncores {
+        let base = format!("/sys/devices/system/cpu/cpu{}/cpufreq", c);
+        for fname in &["scaling_cur_freq", "cpuinfo_cur_freq"] {
+            let v = read_trim(&format!("{}/{}", base, fname));
+            if let Ok(khz) = v.parse::<f64>() {
+                if khz > 0.0 { freqs.push(khz / 1000.0); break; }
+            }
+        }
+        for mname in &["scaling_max_freq", "cpuinfo_max_freq"] {
+            if let Ok(khz) = read_trim(&format!("{}/{}", base, mname)).parse::<f64>() {
+                if khz > max_freq { max_freq = khz / 1000.0; }
+            }
+        }
+    }
+    let avg_freq = if !freqs.is_empty() { freqs.iter().sum::<f64>() / freqs.len() as f64 } else { 0.0 };
+
+    // Temperatures
+    let mut temps_json = String::from("[");
+    let mut max_temp = 0.0f64;
+    let mut tcount = 0;
+    for z in 0..16 {
+        let zdir = format!("/sys/class/thermal/thermal_zone{}", z);
+        let tpath = format!("{}/temp", zdir);
+        if fs::metadata(&tpath).is_err() { continue; }
+        if let Ok(mut tv) = read_trim(&tpath).parse::<f64>() {
+            if tv > 1000.0 { tv /= 1000.0; }
+            if tv > 0.0 && tv < 150.0 {
+                let name = {
+                    let t = read_trim(&format!("{}/type", zdir));
+                    if t.is_empty() { format!("zone{}", z) } else { t }
+                };
+                if tv > max_temp { max_temp = tv; }
+                if tcount > 0 { temps_json.push(','); }
+                temps_json.push_str(&format!("{{\"name\":{},\"tempC\":{}}}", jstr(&name), num2(tv)));
+                tcount += 1;
+            }
+        }
+    }
+    temps_json.push(']');
+
+    // Uptime
+    let up_txt = read_trim("/proc/uptime");
+    let uptime_sec: f64 = up_txt.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+    let now = now_ts();
+
+    // Memory
+    let mt = mem2.get("MemTotal").copied().unwrap_or(0.0) / 1024.0;
+    let mf = mem2.get("MemFree").copied().unwrap_or(0.0) / 1024.0;
+    let ma = mem2.get("MemAvailable").copied().unwrap_or(mf) / 1024.0;
+    let mc = (mem2.get("Cached").copied().unwrap_or(0.0) + mem2.get("Buffers").copied().unwrap_or(0.0)) / 1024.0;
+    let mu = (mt - ma).max(0.0);
+    let mp = if mt > 0.0 { 100.0 * mu / mt } else { 0.0 };
+    let st = mem2.get("SwapTotal").copied().unwrap_or(0.0) / 1024.0;
+    let sf = mem2.get("SwapFree").copied().unwrap_or(0.0) / 1024.0;
+    let su = (st - sf).max(0.0);
+    let sp = if st > 0.0 { 100.0 * su / st } else { 0.0 };
+
+    // Model / cpu info / os
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let mut cpu_model = String::new();
+    let mut hw_model = String::new();
+    let mut cores_cpuinfo = 0;
+    for line in cpuinfo.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            let k = k.trim();
+            let v = v.trim();
+            if k == "model name" || k == "Processor" {
+                if cpu_model.is_empty() && !v.contains("ARMv") && k == "model name" { cpu_model = v.to_string(); }
+                if cpu_model.is_empty() { cpu_model = v.to_string(); }
+            }
+            if (k == "Hardware" || k == "Model") && hw_model.is_empty() { hw_model = v.to_string(); }
+        }
+        if line.starts_with("processor") { cores_cpuinfo += 1; }
+    }
+    let mut model = read_trim("/sys/firmware/devicetree/base/model");
+    if model.is_empty() { model = hw_model; }
+    if model.is_empty() { model = read_trim("/sys/devices/virtual/dmi/id/product_name"); }
+    if model.is_empty() { model = "ARM 开发板 / NAS".to_string(); }
+    if cpu_model.is_empty() { cpu_model = "ARM CPU".to_string(); }
+
+    let mut os_name = String::new();
+    for line in fs::read_to_string("/etc/os-release").unwrap_or_default().lines() {
+        if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
+            os_name = v.trim_matches('"').to_string();
+        }
+    }
+    let hostname = {
+        let h = read_trim("/proc/sys/kernel/hostname");
+        if h.is_empty() { run_cmd("hostname", &[]).1 } else { h }
+    };
+    let kernel = run_cmd("uname", &["-r"]).1;
+    let arch = run_cmd("uname", &["-m"]).1;
+    let ncores_actual = if cores_cpuinfo > 0 { cores_cpuinfo } else { ncores };
+
+    // Storage (df)
+    let mut disks_json = String::from("[");
+    let mut dcount = 0;
+    let df_out = {
+        let r = run_cmd("df", &["-hPT"]);
+        if r.0 { r.1 } else { run_cmd("df", &["-hP"]).1 }
+    };
+    let mut seen_mounts: HashSet<String> = HashSet::new();
+    for (idx, line) in df_out.lines().enumerate() {
+        if idx == 0 || line.trim().is_empty() { continue; }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 6 { continue; }
+        let (fsdev, fstype, size, used, avail, pct_str, mnt_idx) = if parts.len() >= 7 {
+            (parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], 6)
+        } else {
+            (parts[0], "ext?", parts[1], parts[2], parts[3], parts[4], 5)
+        };
+        let mnt = parts[mnt_idx..].join(" ");
+        let pseudo = ["tmpfs", "devtmpfs", "proc", "sysfs", "cgroup", "securityfs", "debugfs", "pstore", "configfs", "fusectl", "mqueue", "hugetlbfs", "tracefs", "autofs", "binfmt_misc", "bpf", "efivarfs", "nsfs", "devpts", "ramfs", "squashfs"];
+        if pseudo.contains(&fstype) { continue; }
+        if mnt.starts_with("/sys") || mnt.starts_with("/proc") || mnt.starts_with("/dev") || mnt.starts_with("/run") || mnt.contains("/docker/overlay2/") { continue; }
+        if !seen_mounts.insert(mnt.clone()) { continue; }
+        let pct: f64 = pct_str.trim_end_matches('%').parse().unwrap_or(0.0);
+        if dcount > 0 { disks_json.push(','); }
+        disks_json.push_str(&format!(
+            "{{\"fs\":{},\"type\":{},\"size\":{},\"used\":{},\"avail\":{},\"percent\":{},\"mount\":{}}}",
+            jstr(fsdev), jstr(fstype), jstr(size), jstr(used), jstr(avail), num2(pct), jstr(&mnt)
+        ));
+        dcount += 1;
+    }
+    disks_json.push(']');
+
+    let lsblk = {
+        let r = run_cmd("lsblk", &["-o", "NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT"]);
+        if r.0 { r.1 } else { String::new() }
+    };
+
+    // Network interfaces
+    let ip_out = run_cmd("ip", &["-4", "-o", "addr"]).1;
+    let mut nets_json = String::from("[");
+    let mut ncount = 0;
+    if let Ok(rd) = fs::read_dir("/sys/class/net") {
+        let mut ifaces: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        ifaces.sort();
+        for iface in ifaces {
+            if iface == "lo" || iface.starts_with("br-") || iface.starts_with("veth") || iface.starts_with("docker") { continue; }
+            let mut ips = Vec::new();
+            for line in ip_out.lines() {
+                if line.contains(&format!(" {} ", iface)) || line.contains(&format!(" {}@", iface)) {
+                    let toks: Vec<&str> = line.split_whitespace().collect();
+                    for w in 0..toks.len().saturating_sub(1) {
+                        if toks[w] == "inet" { ips.push(toks[w + 1].to_string()); }
+                    }
+                }
+            }
+            let speed: i64 = read_trim(&format!("/sys/class/net/{}/speed", iface)).parse().unwrap_or(0);
+            let speed = if speed < 0 { 0 } else { speed };
+            let mac = read_trim(&format!("/sys/class/net/{}/address", iface));
+            let up = read_trim(&format!("/sys/class/net/{}/operstate", iface)) == "up";
+            if ncount > 0 { nets_json.push(','); }
+            nets_json.push_str(&format!(
+                "{{\"iface\":{},\"ips\":[{}],\"speed\":{},\"mac\":{},\"up\":{}}}",
+                jstr(&iface),
+                ips.iter().map(|s| jstr(s)).collect::<Vec<_>>().join(","),
+                speed,
+                jstr(&mac),
+                up
+            ));
+            ncount += 1;
+        }
+    }
+    nets_json.push(']');
+
+    // Processes with CPU% & MEM
+    let total_mem_kb = mem2.get("MemTotal").copied().unwrap_or(1.0).max(1.0);
+    let mut proc_items: Vec<(f64, f64, i32, &RawProc)> = Vec::new();
+    for p in &p2 {
+        if p.state == "Z" { continue; }
+        let j1 = p1_map.get(&p.pid).copied().unwrap_or(p.jiffies);
+        let dj = p.jiffies.saturating_sub(j1);
+        let cpu_pct_p = if dtot > 0 { 100.0 * dj as f64 * ncores as f64 / dtot as f64 } else { 0.0 };
+        let mem_mb = p.rss_pages as f64 * page_size / (1024.0 * 1024.0);
+        proc_items.push((cpu_pct_p, mem_mb, p.pid, p));
+    }
+    // Take top 45 by CPU and top 45 by MEM, merge by pid
+    let mut by_cpu: Vec<usize> = (0..proc_items.len()).collect();
+    by_cpu.sort_by(|&a, &b| proc_items[b].0.partial_cmp(&proc_items[a].0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut by_mem: Vec<usize> = (0..proc_items.len()).collect();
+    by_mem.sort_by(|&a, &b| proc_items[b].1.partial_cmp(&proc_items[a].1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut chosen: HashSet<i32> = HashSet::new();
+    for &idx in by_cpu.iter().take(45) { chosen.insert(proc_items[idx].2); }
+    for &idx in by_mem.iter().take(45) { chosen.insert(proc_items[idx].2); }
+    let mut selected: Vec<(f64, f64, &RawProc)> = proc_items.iter()
+        .filter(|x| chosen.contains(&x.2))
+        .map(|x| (x.0, x.1, x.3))
+        .collect();
+    selected.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut procs_json = String::from("[");
+    for (i, (cp, mm, p)) in selected.iter().enumerate() {
+        if i > 0 { procs_json.push(','); }
+        let mp = if total_mem_kb > 0.0 { 100.0 * (p.rss_pages as f64 * page_size / 1024.0) / total_mem_kb } else { 0.0 };
+        let mut cmd_disp = if p.cmdline.is_empty() { format!("[{}]", p.comm) } else { p.cmdline.clone() };
+        if cmd_disp.chars().count() > 110 {
+            cmd_disp = cmd_disp.chars().take(110).collect::<String>() + "...";
+        }
+        procs_json.push_str(&format!(
+            "{{\"pid\":{},\"name\":{},\"state\":{},\"cpu\":{},\"memMB\":{},\"memPct\":{},\"threads\":{},\"cmd\":{}}}",
+            p.pid, jstr(&p.comm), jstr(&p.state), num2(*cp), num2(*mm), num2(mp), p.threads, jstr(&cmd_disp)
+        ));
+    }
+    procs_json.push(']');
+
+    // Services (active or failed)
+    let mut services_json = String::from("[");
+    let s_out = run_cmd("systemctl", &["list-units", "--type=service", "--all", "--no-legend", "--no-pager"]).1;
+    let mut s_items: Vec<(bool, String, String, String, String)> = Vec::new();
+    for line in s_out.lines() {
+        let mut t = line.trim_start();
+        while t.starts_with('●') || t.starts_with('○') || t.starts_with('*') || t.starts_with(' ') {
+            t = t[1..].trim_start();
+        }
+        let parts: Vec<&str> = t.split_whitespace().collect();
+        if parts.len() < 4 || !parts[0].ends_with(".service") { continue; }
+        let unit = parts[0];
+        let active = parts[2];
+        let sub = parts[3];
+        let bytes = t.as_bytes();
+        let mut pos = 0usize;
+        let mut fields = 0;
+        while pos < bytes.len() && fields < 4 {
+            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() { pos += 1; }
+            while pos < bytes.len() && !bytes[pos].is_ascii_whitespace() { pos += 1; }
+            fields += 1;
+        }
+        let desc = if pos < t.len() { t[pos..].trim() } else { "" };
+        let show = (active == "active" && sub != "dead") || active == "failed" || sub == "running";
+        if show {
+            let priority = unit.starts_with("lan-watch") || unit.starts_with("frp") || unit.starts_with("wg-quick")
+                || unit.starts_with("docker") || unit.starts_with("smbd") || unit.starts_with("verysync")
+                || unit.starts_with("sshd") || unit.starts_with("ssh.");
+            s_items.push((!priority, unit.to_string(), active.to_string(), sub.to_string(), desc.to_string()));
+        }
+    }
+    s_items.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut scount = 0;
+    for (_, unit, active, sub, desc) in s_items.iter().take(60) {
+        if scount > 0 { services_json.push(','); }
+        services_json.push_str(&format!(
+            "{{\"unit\":{},\"active\":{},\"sub\":{},\"desc\":{}}}",
+            jstr(unit), jstr(active), jstr(sub), jstr(desc)
+        ));
+        scount += 1;
+    }
+    services_json.push(']');
+
+    // Docker containers
+    let mut docker_json = String::from("[");
+    let d_out = run_cmd("timeout", &["4", "docker", "ps", "--format", "{{.Names}}|{{.Status}}|{{.Image}}"]).1;
+    let mut dcount2 = 0;
+    for line in d_out.lines() {
+        let parts: Vec<&str> = line.split('|').collect();
+        if parts.len() < 3 { continue; }
+        if dcount2 > 0 { docker_json.push(','); }
+        docker_json.push_str(&format!("{{\"name\":{},\"status\":{},\"image\":{}}}", jstr(parts[0]), jstr(parts[1]), jstr(parts[2])));
+        dcount2 += 1;
+    }
+    docker_json.push(']');
+
+    format!(
+        "{{\"ok\":true,\"ts\":{},\"host\":{{\"hostname\":{},\"model\":{},\"os\":{},\"kernel\":{},\"arch\":{},\"cpuModel\":{},\"cpuCores\":{},\"freqMhz\":{},\"maxFreqMhz\":{},\"uptimeSec\":{},\"bootTime\":{}}},\"cpu\":{{\"percent\":{},\"cores\":{},\"load1\":{:.2},\"load5\":{:.2},\"load15\":{:.2},\"tempC\":{},\"temps\":{}}},\"mem\":{{\"totalMB\":{:.0},\"usedMB\":{:.0},\"availMB\":{:.0},\"percent\":{},\"cachedMB\":{:.0},\"swapTotalMB\":{:.0},\"swapUsedMB\":{:.0},\"swapPercent\":{}}},\"disks\":{},\"lsblk\":{},\"nets\":{},\"procs\":{},\"procTotal\":{},\"services\":{},\"docker\":{}}}",
+        now,
+        jstr(&hostname), jstr(&model), jstr(&os_name), jstr(&kernel), jstr(&arch), jstr(&cpu_model),
+        ncores_actual, num2(avg_freq), num2(max_freq), format!("{:.0}", uptime_sec), now - uptime_sec as i64,
+        num2(cpu_pct), cores_pct, load1, load5, load15, num2(max_temp), temps_json,
+        mt, mu, ma, num2(mp), mc, st, su, num2(sp),
+        disks_json, jstr(&lsblk), nets_json, procs_json, p2.len(), services_json, docker_json
+    )
+}
+
+fn read_meminfo() -> HashMap<&'static str, f64> {
+    let mut m = HashMap::new();
+    let keys: [&'static str; 7] = ["MemTotal", "MemFree", "MemAvailable", "Cached", "Buffers", "SwapTotal", "SwapFree"];
+    let txt = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    for line in txt.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            for kk in keys.iter() {
+                if k.trim() == *kk {
+                    let kb = v.trim().split_whitespace().next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    m.insert(*kk, kb);
+                }
+            }
+        }
+    }
+    m
+}
+
 const INDEX_HTML: &str = r###"<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -2291,6 +2745,15 @@ pre.logbox{max-height:260px;overflow:auto;background:#0f172a;color:#cbd5e1;paddi
 details.rawbox{margin-top:10px}
 details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bottom:8px}
 .danger-btn{background:#dc2626 !important}
+.stable{width:100%;border-collapse:collapse;font-size:12px;min-width:0}
+.stable th,.stable td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.stable th{background:#f8fafc;color:var(--muted);font-weight:600}
+.meter{height:8px;background:#e5e7eb;border-radius:99px;overflow:hidden;flex:1;min-width:70px}
+.meter-fill{height:100%;border-radius:99px;transition:width .3s}
+.kpi{font-size:30px;font-weight:700;line-height:1.2;margin-bottom:6px}
+.sys-kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:12px}
+.sys-kv:last-child{border-bottom:none}
+.core-box{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 </style>
 </head>
 <body>
@@ -2304,11 +2767,109 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
   </div>
 </header>
 <nav class="tabs">
-  <button type="button" class="tab active" id="tab-btn-dev" onclick="switchTab('dev')">设备监控</button>
+  <button type="button" class="tab active" id="tab-btn-sys" onclick="switchTab('sys')">系统状态</button>
+  <button type="button" class="tab" id="tab-btn-dev" onclick="switchTab('dev')">设备监控</button>
   <button type="button" class="tab" id="tab-btn-frp" onclick="switchTab('frp')">FRP 配置</button>
   <button type="button" class="tab" id="tab-btn-wg" onclick="switchTab('wg')">WireGuard</button>
 </nav>
-<main id="view-devices">
+<main id="view-sys">
+  <div class="toolbar">
+    <button class="secondary" onclick="sysLoad(true)">立即刷新</button>
+    <label class="muted"><input type="checkbox" id="sys-auto" checked> 自动刷新(3秒)</label>
+    <span class="muted" id="sys-updated">加载中...</span>
+  </div>
+  <div class="fgrid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
+    <div class="fcard" style="margin-bottom:0">
+      <h3>CPU 使用率</h3>
+      <div class="kpi" id="sys-cpu-pct">-</div>
+      <div class="frow" style="margin-bottom:8px"><div class="meter"><div id="sys-cpu-bar" class="meter-fill"></div></div></div>
+      <div class="sys-kv"><span class="muted">负载 (1/5/15分钟)</span><span id="sys-load">-</span></div>
+      <div class="sys-kv"><span class="muted">运行频率</span><span id="sys-freq">-</span></div>
+      <div class="sys-kv"><span class="muted">CPU 型号 / 核心</span><span id="sys-cpumodel">-</span></div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>内存使用</h3>
+      <div class="kpi" id="sys-mem-pct">-</div>
+      <div class="frow" style="margin-bottom:8px"><div class="meter"><div id="sys-mem-bar" class="meter-fill"></div></div></div>
+      <div class="sys-kv"><span class="muted">已用 / 总计</span><span id="sys-mem-txt">-</span></div>
+      <div class="sys-kv"><span class="muted">可用 / 缓存</span><span id="sys-mem-avail">-</span></div>
+      <div class="sys-kv"><span class="muted">Swap</span><span id="sys-swap-txt">-</span></div>
+      <div class="frow" style="margin-bottom:0"><div class="meter"><div id="sys-swap-bar" class="meter-fill"></div></div></div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>温度与运行时长</h3>
+      <div class="kpi" id="sys-temp">-</div>
+      <div class="sys-kv"><span class="muted">各温度传感器</span><span id="sys-temps">-</span></div>
+      <div class="sys-kv"><span class="muted">已运行时间</span><span id="sys-uptime">-</span></div>
+      <div class="sys-kv"><span class="muted">启动时间</span><span id="sys-boot">-</span></div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>盒子配置信息</h3>
+      <div class="sys-kv"><span class="muted">设备型号</span><b id="sys-model">-</b></div>
+      <div class="sys-kv"><span class="muted">主机名</span><span id="sys-hostname">-</span></div>
+      <div class="sys-kv"><span class="muted">系统 / 内核</span><span id="sys-os">-</span></div>
+      <div class="sys-kv"><span class="muted">CPU 架构</span><span id="sys-arch">-</span></div>
+      <div class="sys-kv"><span class="muted">进程总数</span><span id="sys-proctotal">-</span></div>
+    </div>
+  </div>
+
+  <div class="fcard" style="margin-top:14px">
+    <h3>各 CPU 核心占用</h3>
+    <div id="sys-cores" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px"></div>
+  </div>
+
+  <div class="fgrid">
+    <div class="fcard" style="margin-bottom:0">
+      <h3>磁盘 / 存储空间</h3>
+      <div class="table-wrap"><table class="stable" id="sys-disks-tbl">
+        <thead><tr><th>挂载点</th><th>设备 / 类型</th><th>容量占用</th><th>可用 / 总计</th></tr></thead>
+        <tbody id="sys-disks-body"></tbody>
+      </table></div>
+      <details class="rawbox"><summary>块设备列表 (lsblk)</summary><pre id="sys-lsblk" style="background:#f8fafc;padding:10px;border-radius:6px;font-size:12px;overflow:auto;margin:6px 0 0"></pre></details>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>网络接口</h3>
+      <div class="table-wrap"><table class="stable">
+        <thead><tr><th>接口</th><th>IP 地址</th><th>MAC</th><th>速率</th><th>状态</th></tr></thead>
+        <tbody id="sys-nets-body"></tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <div class="fgrid">
+    <div class="fcard" style="margin-bottom:0">
+      <h3>程序 / 服务运行情况（运行中与异常服务）</h3>
+      <div class="table-wrap" style="max-height:380px;overflow-y:auto"><table class="stable">
+        <thead><tr><th>服务</th><th>状态</th><th>说明</th></tr></thead>
+        <tbody id="sys-svc-body"></tbody>
+      </table></div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>Docker 容器运行情况</h3>
+      <div class="table-wrap"><table class="stable">
+        <thead><tr><th>容器名</th><th>状态</th><th>镜像</th></tr></thead>
+        <tbody id="sys-docker-body"></tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <div class="fcard" style="margin-top:14px">
+    <div class="frow" style="margin-bottom:10px">
+      <h3 style="margin:0;margin-right:12px">进程监控</h3>
+      <select id="sys-psort" onchange="renderSysProcs()" style="padding:5px 8px;border:1px solid var(--line);border-radius:6px">
+        <option value="cpu">按 CPU 占用排序</option>
+        <option value="mem">按内存占用排序</option>
+      </select>
+      <input class="search" id="sys-pq" placeholder="筛选进程名 / PID / 命令" oninput="renderSysProcs()" style="padding:5px 10px;width:230px">
+      <span class="muted">（仅显示 CPU / 内存占用最高的进程）</span>
+    </div>
+    <div class="table-wrap" style="max-height:480px;overflow-y:auto"><table class="stable">
+      <thead><tr><th>PID</th><th>进程名</th><th>状态</th><th>CPU %</th><th>内存</th><th>命令行</th></tr></thead>
+      <tbody id="sys-procs-body"></tbody>
+    </table></div>
+  </div>
+</main>
+<main id="view-devices" style="display:none">
   <div class="toolbar">
     <button onclick="triggerScan()">立即扫描</button>
     <select id="filter" onchange="render()" style="padding:6px 10px;border-radius:6px;border:1px solid var(--line);font-size:13px">
@@ -2678,17 +3239,20 @@ refresh();
 setInterval(()=>{if(document.getElementById('auto').checked)refresh()},10000);
 </script>
 <script>
-let frpData=null, frpStatus=null, curTab='dev';
+let frpData=null, frpStatus=null, curTab='sys';
 function gv(id){return document.getElementById(id).value}
 function sv(id,v){document.getElementById(id).value=(v===undefined||v===null?'':v)}
 function switchTab(t){
   curTab=t;
+  document.getElementById('view-sys').style.display=t==='sys'?'':'none';
   document.getElementById('view-devices').style.display=t==='dev'?'':'none';
   document.getElementById('view-frp').style.display=t==='frp'?'':'none';
   document.getElementById('view-wg').style.display=t==='wg'?'':'none';
+  document.getElementById('tab-btn-sys').className='tab'+(t==='sys'?' active':'');
   document.getElementById('tab-btn-dev').className='tab'+(t==='dev'?' active':'');
   document.getElementById('tab-btn-frp').className='tab'+(t==='frp'?' active':'');
   document.getElementById('tab-btn-wg').className='tab'+(t==='wg'?' active':'');
+  if(t==='sys'){sysLoad(false)}
   if(t==='frp'){frpReloadOverview();frpLoadStatus(true)}
   if(t==='wg'){wgLoad(true)}
 }
@@ -3174,6 +3738,91 @@ function wgDownloadCc(){
   }catch(e){}
 })();
 setInterval(()=>{if(curTab==='wg')wgLoad(false)},10000);
+let sysData=null, sysLoading=false;
+function barCol(p){return p>=85?'#ef4444':(p>=60?'#f59e0b':'#22c55e')}
+function setBar(id,p){const b=document.getElementById(id);b.style.width=Math.min(100,Math.max(0,p))+'%';b.style.background=barCol(p)}
+function fmtUptime(s){
+  s=Math.floor(s||0);
+  const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60);
+  return (d>0?d+' 天 ':'')+(h>0||d>0?h+' 小时 ':'')+m+' 分';
+}
+async function sysLoad(){
+  if(sysLoading)return;
+  sysLoading=true;
+  try{
+    const r=await fetch('/api/sys/overview');
+    const j=await r.json();
+    if(!j.ok)return;
+    sysData=j;
+    document.getElementById('sys-cpu-pct').textContent=j.cpu.percent.toFixed(1)+'%';
+    document.getElementById('sys-cpu-pct').style.color=barCol(j.cpu.percent);
+    setBar('sys-cpu-bar',j.cpu.percent);
+    document.getElementById('sys-load').textContent=j.cpu.load1+' / '+j.cpu.load5+' / '+j.cpu.load15;
+    document.getElementById('sys-freq').textContent=j.host.freqMhz>0?(Math.round(j.host.freqMhz)+' MHz'+(j.host.maxFreqMhz>0?' (最高 '+Math.round(j.host.maxFreqMhz)+')':'')):'未知';
+    document.getElementById('sys-cpumodel').textContent=j.host.cpuModel+' × '+j.host.cpuCores;
+
+    document.getElementById('sys-mem-pct').textContent=j.mem.percent.toFixed(1)+'%';
+    document.getElementById('sys-mem-pct').style.color=barCol(j.mem.percent);
+    setBar('sys-mem-bar',j.mem.percent);
+    document.getElementById('sys-mem-txt').textContent=j.mem.usedMB+' MB / '+j.mem.totalMB+' MB';
+    document.getElementById('sys-mem-avail').textContent=j.mem.availMB+' MB / '+j.mem.cachedMB+' MB';
+    document.getElementById('sys-swap-txt').textContent=j.mem.swapTotalMB>0?(j.mem.swapUsedMB+' MB / '+j.mem.swapTotalMB+' MB ('+j.mem.swapPercent+'%)'):'未启用 Swap';
+    setBar('sys-swap-bar',j.mem.swapPercent);
+
+    document.getElementById('sys-temp').textContent=j.cpu.tempC>0?(j.cpu.tempC+' °C'):'无传感器';
+    document.getElementById('sys-temp').style.color=j.cpu.tempC>=75?'#ef4444':(j.cpu.tempC>=60?'#f59e0b':'#1e293b');
+    document.getElementById('sys-temps').textContent=(j.cpu.temps||[]).map(t=>t.name+' '+t.tempC+'°C').join('，')||'-';
+    document.getElementById('sys-uptime').textContent=fmtUptime(j.host.uptimeSec);
+    document.getElementById('sys-boot').textContent=new Date(j.host.bootTime*1000).toLocaleString();
+
+    document.getElementById('sys-model').textContent=j.host.model;
+    document.getElementById('sys-hostname').textContent=j.host.hostname;
+    document.getElementById('sys-os').textContent=(j.host.os||'')+' ('+(j.host.kernel||'')+')';
+    document.getElementById('sys-arch').textContent=j.host.arch;
+    document.getElementById('sys-proctotal').textContent=j.procTotal;
+
+    document.getElementById('sys-cores').innerHTML=(j.cpu.cores||[]).map((c,i)=>
+      `<div class="core-box"><div class="frow" style="justify-content:space-between;margin-bottom:5px"><span class="muted">CPU${i}</span><b>${c.toFixed(1)}%</b></div><div class="meter"><div class="meter-fill" style="width:${Math.min(100,c)}%;background:${barCol(c)}"></div></div></div>`
+    ).join('');
+
+    document.getElementById('sys-disks-body').innerHTML=(j.disks||[]).map(d=>
+      `<tr><td><b>${esc(d.mount)}</b></td><td class="muted">${esc(d.fs)} (${esc(d.type)})</td><td style="min-width:170px"><div class="frow" style="margin:0;flex-wrap:nowrap"><div class="meter"><div class="meter-fill" style="width:${d.percent}%;background:${barCol(d.percent)}"></div></div><span style="width:46px;text-align:right">${d.percent}%</span></div></td><td>${esc(d.avail)} / ${esc(d.size)}</td></tr>`
+    ).join('')||'<tr><td colspan="4" class="muted">无磁盘分区数据</td></tr>';
+    document.getElementById('sys-lsblk').textContent=j.lsblk||'';
+
+    document.getElementById('sys-nets-body').innerHTML=(j.nets||[]).map(n=>
+      `<tr><td><b>${esc(n.iface)}</b></td><td>${(n.ips||[]).map(esc).join('<br>')||'-'}</td><td class="muted">${esc(n.mac)}</td><td>${n.speed>0?n.speed+' Mb/s':'-'}</td><td>${n.up?'<span class="pill ok">已连接</span>':'<span class="pill">未连接</span>'}</td></tr>`
+    ).join('')||'<tr><td colspan="5" class="muted">无网络接口数据</td></tr>';
+
+    document.getElementById('sys-svc-body').innerHTML=(j.services||[]).map(s=>
+      `<tr><td title="${esc(s.desc)}"><b>${esc(s.unit.replace('.service',''))}</b></td><td>${s.active==='active'?'<span class="pill ok">'+esc(s.sub)+'</span>':'<span class="pill bad">'+esc(s.active)+' / '+esc(s.sub)+'</span>'}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(s.desc)}</td></tr>`
+    ).join('')||'<tr><td colspan="3" class="muted">无数据</td></tr>';
+
+    document.getElementById('sys-docker-body').innerHTML=(j.docker||[]).map(c=>
+      `<tr><td><b>${esc(c.name)}</b></td><td>${c.status.indexOf('Up')===0?'<span class="pill ok">'+esc(c.status)+'</span>':'<span class="pill">'+esc(c.status)+'</span>'}</td><td class="muted">${esc(c.image)}</td></tr>`
+    ).join('')||'<tr><td colspan="3" class="muted">未运行 Docker 容器或未安装 Docker</td></tr>';
+
+    renderSysProcs();
+    document.getElementById('sys-updated').textContent='最后更新：'+new Date().toLocaleTimeString();
+  }catch(e){
+    document.getElementById('sys-updated').textContent='获取失败：'+e;
+  }finally{
+    sysLoading=false;
+  }
+}
+function renderSysProcs(){
+  if(!sysData)return;
+  const sortBy=gv('sys-psort'), q=gv('sys-pq').toLowerCase();
+  let list=(sysData.procs||[]).slice();
+  if(q){list=list.filter(p=>(p.name+' '+p.cmd+' '+p.pid).toLowerCase().indexOf(q)>=0)}
+  list.sort((a,b)=>sortBy==='mem'?b.memMB-a.memMB:b.cpu-a.cpu);
+  const stMap={'R':'运行','S':'睡眠','D':'不可中断','T':'停止','Z':'僵尸','I':'空闲'};
+  document.getElementById('sys-procs-body').innerHTML=list.slice(0,60).map(p=>
+    `<tr><td>${p.pid}</td><td><b>${esc(p.name)}</b></td><td class="muted">${stMap[p.state]||esc(p.state)}</td><td style="color:${p.cpu>=20?'#dc2626':'inherit'};font-weight:${p.cpu>=5?'600':'400'}">${p.cpu.toFixed(1)}%</td><td>${p.memMB.toFixed(1)} MB (${p.memPct.toFixed(1)}%)</td><td class="muted" title="${esc(p.cmd)}" style="max-width:480px;overflow:hidden;text-overflow:ellipsis">${esc(p.cmd)}</td></tr>`
+  ).join('')||'<tr><td colspan="6" class="muted">没有匹配的进程</td></tr>';
+}
+sysLoad();
+setInterval(()=>{if(curTab==='sys'&&document.getElementById('sys-auto').checked)sysLoad()},3000);
 </script>
 </body>
 </html>"###;
