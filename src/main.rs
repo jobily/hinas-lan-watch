@@ -2023,7 +2023,8 @@ fn next_peer_from_body(v: &JVal, existing_peers: &[WgPeer], old_pub: &str, iface
     if allowed.is_empty() { allowed = suggest_client_ip(iface_cfg, existing_peers); }
     let keep = json_str(v, "keepalive").trim().to_string();
     let name = json_str(v, "name").trim().to_string();
-    Ok((WgPeer { name, public_key, preshared_key: psk, allowed_ips: allowed, keepalive: keep }, out_priv, generated || !out_priv.is_empty()))
+    let has_new_priv = generated || !out_priv.is_empty();
+    Ok((WgPeer { name, public_key, preshared_key: psk, allowed_ips: allowed, keepalive: keep }, out_priv, has_new_priv))
 }
 
 fn handle_wg_api(stream: &mut TcpStream, method: &str, path: &str, query: &str, body: &str) {
