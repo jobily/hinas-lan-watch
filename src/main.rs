@@ -1795,7 +1795,10 @@ fn apply_wg_config(iface: &str, content: &str, dry_run: bool, force_restart: boo
         } else { false };
         if same_iface {
             if let Some(wg_bin_p) = wg_bin() {
-                let (ok, _) = run_cmd(&wg_bin_p, &["setconf", iface, &cand.path]);
+                let strip_path = format!("{}/live_stripped.conf", cand.dir);
+                let _ = fs::write(&strip_path, cand.stripped.as_bytes());
+                let _ = Command::new("chmod").args(["600", &strip_path]).status();
+                let (ok, _) = run_cmd(&wg_bin_p, &["setconf", iface, &strip_path]);
                 if ok {
                     cleanup_candidate(&cand);
                     return Ok(format!(
