@@ -2310,11 +2310,11 @@ fn snapshot_procs() -> Vec<RawProc> {
         };
         let lp = match stat.rfind(')') {
             Some(p) => p,
-            Err(_) => continue,
+            None => continue,
         };
         let rp = match stat.find('(') {
             Some(p) => p,
-            Err(_) => continue,
+            None => continue,
         };
         if lp <= rp {
             continue;
