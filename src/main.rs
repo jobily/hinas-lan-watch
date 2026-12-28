@@ -667,21 +667,28 @@ fn run_cmd(cmd: &str, args: &[&str]) -> (bool, String) {
 
 // Short-lived cache for expensive shell commands used by the system status tab.
 // Avoids forking systemctl/docker/df/lsblk/ip on every 3-5s UI refresh.
-static CMD_CACHE: Mutex<HashMap<String, (Instant, String)>> = Mutex::new(HashMap::new());
+static CMD_CACHE: Mutex<Vec<(String, Instant, String)>> = Mutex::new(Vec::new());
 
 fn cached_cmd(ttl_ms: u64, cmd: &str, args: &[&str]) -> String {
     let key = format!("{} {}", cmd, args.join(" "));
     let now = Instant::now();
     if let Ok(g) = CMD_CACHE.lock() {
-        if let Some((ts, out)) = g.get(&key) {
-            if now.duration_since(*ts).as_millis() < ttl_ms as u128 {
+        for (k, ts, out) in g.iter() {
+            if k == &key && now.duration_since(*ts).as_millis() < ttl_ms as u128 {
                 return out.clone();
             }
         }
     }
     let out = run_cmd(cmd, args).1;
     if let Ok(mut g) = CMD_CACHE.lock() {
-        g.insert(key, (now, out.clone()));
+        for item in g.iter_mut() {
+            if item.0 == key {
+                item.1 = now;
+                item.2 = out.clone();
+                return out;
+            }
+        }
+        g.push((key, now, out.clone()));
     }
     out
 }
