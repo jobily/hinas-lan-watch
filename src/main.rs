@@ -2372,6 +2372,8 @@ fn handle_sys_api(stream: &mut TcpStream, method: &str, path: &str, _query: &str
 
 // Short TTL response cache: multiple/tab-refresh requests within 2s reuse the last snapshot.
 static SYS_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+// Previous full sample for period-averaged per-process CPU (avoids self-observation spikes).
+static LAST_SYS_SAMPLE: Mutex<Option<(Instant, u64, HashMap<i32, u64>)>> = Mutex::new(None);
 
 fn sys_overview_json() -> String {
     if let Ok(g) = SYS_CACHE.lock() {
@@ -2602,14 +2604,38 @@ fn sys_overview_json_uncached() -> String {
     }
     nets_json.push(']');
 
-    // Processes with CPU% & MEM
+    // Processes with CPU% (averaged over the full interval between snapshots) & MEM
     let total_mem_kb = mem2.get("MemTotal").copied().unwrap_or(1.0).max(1.0);
+    let now_inst = Instant::now();
+    let (long_dtot, long_prev) = {
+        if let Ok(g) = LAST_SYS_SAMPLE.lock() {
+            match *g {
+                Some((ts, ptot, ref pmap)) if now_inst.duration_since(ts).as_millis() >= 1000 => {
+                    (tot2.saturating_sub(ptot), Some(pmap))
+                }
+                _ => (0, None),
+            }
+        } else { (0, None) }
+    };
+    let mut p2_map: HashMap<i32, u64> = HashMap::new();
+    for p in &p2 { p2_map.insert(p.pid, p.jiffies); }
+    if long_prev.is_some() {
+        if let Ok(mut g) = LAST_SYS_SAMPLE.lock() {
+            *g = Some((now_inst, tot2, p2_map.clone()));
+        }
+    } else if let Ok(mut g) = LAST_SYS_SAMPLE.lock() {
+        if g.is_none() { *g = Some((now_inst, tot2, p2_map.clone())); }
+    }
     let mut proc_items: Vec<(f64, f64, i32, &RawProc)> = Vec::new();
     for p in &p2 {
         if p.state == "Z" { continue; }
-        let j1 = p1_map.get(&p.pid).copied().unwrap_or(p.jiffies);
+        let j1 = match long_prev {
+            Some(pmap) => pmap.get(&p.pid).copied().unwrap_or_else(|| p1_map.get(&p.pid).copied().unwrap_or(p.jiffies)),
+            None => p1_map.get(&p.pid).copied().unwrap_or(p.jiffies),
+        };
         let dj = p.jiffies.saturating_sub(j1);
-        let cpu_pct_p = if dtot > 0 { 100.0 * dj as f64 * ncores as f64 / dtot as f64 } else { 0.0 };
+        let denom = if long_dtot > 0 { long_dtot } else { dtot };
+        let cpu_pct_p = if denom > 0 { 100.0 * dj as f64 * ncores as f64 / denom as f64 } else { 0.0 };
         let mem_mb = p.rss_pages as f64 * page_size / (1024.0 * 1024.0);
         proc_items.push((cpu_pct_p, mem_mb, p.pid, p));
     }
