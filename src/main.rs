@@ -2567,6 +2567,129 @@ fn fs_preview_json(p: &Path, max: usize) -> String {
         jstr(&text), md.len(), md.len() > end as u64)
 }
 
+const FS_MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
+
+fn fs_editable(name: &str) -> bool {
+    fs_kind(name, false) == "text"
+}
+
+fn fs_norm_abs(input: &str) -> Result<PathBuf, String> {
+    if input.is_empty() { return Err("缺少路径参数".to_string()); }
+    let mut norm = PathBuf::new();
+    for c in Path::new(input).components() {
+        match c {
+            Component::RootDir => norm.push("/"),
+            Component::CurDir => {}
+            Component::ParentDir => { norm.pop(); }
+            Component::Normal(s) => norm.push(s),
+            _ => {}
+        }
+    }
+    if !norm.is_absolute() { return Err("路径必须为绝对路径".to_string()); }
+    Ok(norm)
+}
+
+fn fs_resolve_existing(input: &str, cfg: &Config) -> Result<PathBuf, String> {
+    let norm = fs_norm_abs(input)?;
+    let meta = fs::symlink_metadata(&norm).map_err(|_| "路径不存在或不可访问".to_string())?;
+    if meta.file_type().is_symlink() { return Err("不允许操作符号链接".to_string()); }
+    let canon = fs::canonicalize(&norm).map_err(|_| "路径不存在或不可访问".to_string())?;
+    let roots = fs_allowed_roots(cfg);
+    if roots.is_empty() || !roots.iter().any(|r| canon.starts_with(r)) {
+        return Err("路径不在允许访问范围内".to_string());
+    }
+    Ok(canon)
+}
+
+fn fs_resolve_new(dir_s: &str, name: &str, cfg: &Config) -> Result<PathBuf, String> {
+    let dir = fs_resolve(dir_s, cfg)?;
+    if !dir.is_dir() { return Err("目标目录不存在".to_string()); }
+    if name.is_empty() || name == "." || name == ".."
+        || name.contains('/') || name.contains('\\') || name.contains('\0') {
+        return Err("文件名不合法".to_string());
+    }
+    if name.starts_with('.') { return Err("不允许创建隐藏文件".to_string()); }
+    if !fs_editable(name) { return Err("仅支持新建文本文件（txt/md/json/conf 等）".to_string()); }
+    let target = dir.join(name);
+    if fs::symlink_metadata(&target).is_ok() { return Err("文件已存在".to_string()); }
+    Ok(target)
+}
+
+fn fs_edit_json(input: &str, cfg: &Config) -> String {
+    let p = match fs_resolve_existing(input, cfg) {
+        Ok(p) => p,
+        Err(e) => return j_err(&e),
+    };
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let md = match fs::metadata(&p) { Ok(m) => m, Err(_) => return j_err("无法读取文件") };
+    if !md.is_file() { return j_err("只能编辑文件"); }
+    if !fs_editable(&name) { return j_err("仅支持编辑文本文件"); }
+    if md.len() > FS_MAX_EDIT_BYTES { return j_err("文件超过 2MB，无法在线编辑"); }
+    let mut f = match fs::File::open(&p) { Ok(f) => f, Err(_) => return j_err("无法打开文件") };
+    let mut buf = Vec::with_capacity(md.len() as usize);
+    if f.read_to_end(&mut buf).is_err() { return j_err("读取文件失败"); }
+    if buf.contains(&0u8) { return j_err("二进制文件不支持文本编辑"); }
+    let text = match String::from_utf8(buf) {
+        Ok(s) => s,
+        Err(_) => return j_err("文件不是有效的 UTF-8 文本，无法安全编辑"),
+    };
+    format!("{{\"ok\":true,\"path\":{},\"text\":{},\"size\":{}}}",
+        jstr(&p.to_string_lossy()), jstr(&text), md.len())
+}
+
+fn fs_atomic_write(p: &Path, text: &str, perm: Option<std::fs::Permissions>) -> Result<(), String> {
+    let dir = p.parent().ok_or_else(|| "无效路径".to_string())?;
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = dir.join(format!(".~{}.tmp_{}", name, std::process::id()));
+    let res = (|| -> Result<(), String> {
+        {
+            let mut f = fs::OpenOptions::new()
+                .write(true).create(true).truncate(true)
+                .open(&tmp).map_err(|e| format!("无法写入临时文件：{}", e))?;
+            f.write_all(text.as_bytes()).map_err(|e| format!("写入失败：{}", e))?;
+            f.sync_all().map_err(|e| format!("刷盘失败：{}", e))?;
+            if let Some(pm) = perm { let _ = f.set_permissions(pm); }
+        }
+        fs::rename(&tmp, p).map_err(|e| format!("替换文件失败：{}", e))
+    })();
+    if res.is_err() { let _ = fs::remove_file(&tmp); }
+    res
+}
+
+fn fs_save_text(input: &str, text: &str, cfg: &Config) -> String {
+    let p = match fs_resolve_existing(input, cfg) {
+        Ok(p) => p,
+        Err(e) => return j_err(&e),
+    };
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let md = match fs::metadata(&p) { Ok(m) => m, Err(_) => return j_err("无法读取文件") };
+    if !md.is_file() { return j_err("只能编辑文件"); }
+    if !fs_editable(&name) { return j_err("仅支持编辑文本文件"); }
+    if md.len() > FS_MAX_EDIT_BYTES || text.len() as u64 > FS_MAX_EDIT_BYTES {
+        return j_err("文件大小超过 2MB 限制");
+    }
+    let dir = match p.parent() { Some(d) => d, None => return j_err("无效路径") };
+    let bak = dir.join(format!(".~{}.bak", name));
+    if fs::copy(&p, &bak).is_err() { return j_err("创建备份失败，已中止保存"); }
+    if let Err(e) = fs_atomic_write(&p, text, Some(md.permissions())) {
+        let _ = fs::remove_file(&bak);
+        return j_err(&e);
+    }
+    format!("{{\"ok\":true,\"path\":{},\"size\":{},\"backup\":{}}}",
+        jstr(&p.to_string_lossy()), text.len(), jstr(&bak.to_string_lossy()))
+}
+
+fn fs_create_text(dir_s: &str, name: &str, text: &str, cfg: &Config) -> String {
+    let p = match fs_resolve_new(dir_s, name, cfg) {
+        Ok(p) => p,
+        Err(e) => return j_err(&e),
+    };
+    if text.len() as u64 > FS_MAX_EDIT_BYTES { return j_err("内容超过 2MB 限制"); }
+    if fs::symlink_metadata(&p).is_ok() { return j_err("文件已存在"); }
+    if let Err(e) = fs_atomic_write(&p, text, None) { return j_err(&e); }
+    format!("{{\"ok\":true,\"path\":{},\"size\":{}}}", jstr(&p.to_string_lossy()), text.len())
+}
+
 fn fs_stream_header(stream: &mut TcpStream, status: &str, ctype: &str, len: u64, extra: &str) {
     let head = format!(
         "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n{}\r\n",
@@ -2878,6 +3001,28 @@ fn handle_fs_api(
                 Ok(p) => fs_raw(stream, &p, query, headers),
                 Err(e) => api_json(stream, "400 Bad Request", &j_err(&e)),
             }
+        }
+        ("GET", "/api/fs/edit") => {
+            api_json(stream, "200 OK", &fs_edit_json(&fs_query_get(query, "path"), cfg));
+        }
+        ("POST", "/api/fs/save") => {
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("invalid json")); return; }
+            };
+            let p = v.get("path").and_then(|x| x.as_str()).unwrap_or("");
+            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("");
+            api_json(stream, "200 OK", &fs_save_text(p, text, cfg));
+        }
+        ("POST", "/api/fs/new") => {
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("invalid json")); return; }
+            };
+            let dir = v.get("dir").and_then(|x| x.as_str()).unwrap_or("");
+            let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("");
+            api_json(stream, "200 OK", &fs_create_text(dir, name, text, cfg));
         }
         ("POST", "/api/fs/zip") => {
             let v = match parse_json(body) {
@@ -3516,6 +3661,14 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
 .fs-modal-body video,.fs-modal-body audio{max-width:100%;max-height:72vh}
 .fs-modal-body iframe{width:100%;height:72vh;border:none}
 .fs-modal-body pre{margin:0;width:100%;max-height:70vh;overflow:auto;background:#0f172a;color:#e2e8f0;padding:14px;border-radius:6px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.fs-editor-area{width:100%;min-height:60vh;resize:vertical;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;padding:12px;background:#0f172a;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;line-height:1.55;tab-size:2;outline:none}
+.fs-editor-area:focus{border-color:var(--blue)}
+.fs-editor-foot{padding:7px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);background:#f8fafc;display:flex;justify-content:space-between;gap:8px}
+.fs-new-box{background:#fff;border-radius:10px;width:min(92vw,460px);padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.fs-new-box h3{margin:0 0 12px;font-size:15px}
+.fs-new-box input[type=text],.fs-new-box textarea{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px;margin-bottom:10px}
+.fs-new-box textarea{min-height:110px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+.fs-new-box .fs-new-actions{display:flex;justify-content:flex-end;gap:8px}
 .fs-empty{padding:40px;text-align:center;color:var(--muted);font-size:13px}
 @media(max-width:900px){.fs-layout{grid-template-columns:1fr}.fs-sidebar{max-height:180px}}
 </style>
@@ -3945,6 +4098,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     <button class="small" onclick="fsSearch()">搜索</button>
     <button class="secondary small" onclick="fsClearSearch()">退出搜索</button>
     <span style="flex:1"></span>
+    <button class="small" onclick="fsNewFile()">新建文本文件</button>
     <button class="secondary small" onclick="fsSelectAll(true)">全选</button>
     <button class="secondary small" onclick="fsSelectAll(false)">取消选择</button>
     <button class="small" onclick="fsZipSelected()">下载选中 (ZIP)</button>
@@ -3966,11 +4120,42 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
       <span>
         <button class="secondary small" onclick="fsPrevFile(-1)">上一个</button>
         <button class="secondary small" onclick="fsPrevFile(1)">下一个</button>
-        <button class="small" onclick="fsDownloadRaw(fsState.prevPath,true)">下载</button>
+        <button class="small" id="fs-prev-edit" style="display:none" onclick="fsEdit(fsState.previewPath)">编辑</button>
+        <button class="small" onclick="fsDownloadRaw(fsState.previewPath,true)">下载</button>
         <button class="secondary small" onclick="fsClosePreview()">关闭</button>
       </span>
     </div>
     <div class="fs-modal-body" id="fs-prev-body"></div>
+  </div>
+</div>
+<div id="fs-editor" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseEditor()">
+  <div class="fs-modal-box">
+    <div class="fs-modal-head">
+      <span id="fs-ed-title">编辑文件</span>
+      <span>
+        <button class="small" onclick="fsSaveEditor()">保存 (Ctrl+S)</button>
+        <button class="secondary small" onclick="fsCloseEditor()">关闭</button>
+      </span>
+    </div>
+    <div class="fs-modal-body" style="display:block">
+      <textarea id="fs-ed-text" class="fs-editor-area" spellcheck="false" oninput="fsEditorDirty()"></textarea>
+    </div>
+    <div class="fs-editor-foot">
+      <span id="fs-ed-path"></span>
+      <span id="fs-ed-info"></span>
+    </div>
+  </div>
+</div>
+<div id="fs-new-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseNew()">
+  <div class="fs-new-box">
+    <h3>新建文本文件</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">当前目录：<span id="fs-new-dir"></span></div>
+    <input type="text" id="fs-new-name" placeholder="文件名，如 note.txt / config.yaml" onkeydown="if(event.key==='Enter')fsCreateFile()">
+    <textarea id="fs-new-text" placeholder="初始内容（可选）" spellcheck="false"></textarea>
+    <div class="fs-new-actions">
+      <button class="secondary small" onclick="fsCloseNew()">取消</button>
+      <button class="small" onclick="fsCreateFile()">创建</button>
+    </div>
   </div>
 </div>
 <div id="toast" class="toast"></div>
@@ -4644,7 +4829,7 @@ sysLoad();
 setInterval(()=>{if(curTab==='sys'&&!document.hidden&&document.getElementById('sys-auto').checked)sysLoad()},5000);
 </script>
 <script>
-const fsState={roots:[],root:'',path:'',entries:[],selected:new Set(),view:'list',order:'asc',previewPath:'',previewList:[],searchMode:false,searchResults:[],loading:false};
+const fsState={roots:[],root:'',path:'',entries:[],selected:new Set(),view:'list',order:'asc',previewPath:'',previewList:[],searchMode:false,searchResults:[],loading:false,editorPath:'',editorOrig:'',editorDirty:false};
 const fsKindLabel={dir:'DIR',image:'IMG',video:'VID',audio:'AUD',text:'TXT',pdf:'PDF',archive:'ZIP',file:'FILE'};
 function fsFmtSize(n){if(n<1024)return n+' B';const u=['KB','MB','GB','TB'];let v=n/1024,k=0;while(v>=1024&&k<3){v/=1024;k++}return v.toFixed(1)+' '+u[k]}
 function fsFmtTime(ts){if(!ts)return '-';const d=new Date(ts*1000),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`}
@@ -4709,8 +4894,9 @@ function fsRender(){
   }else{
     let dirs=0,files=0,sz=0;
     for(const e of fsState.entries){if(e.dir)dirs++;else{files++;sz+=e.size}}
-    status.innerHTML=`<span>${dirs} 个文件夹 · ${files} 个文件 · 合计 ${fsFmtSize(sz)}</span><span>已选 ${fsState.selected.size} 项 · 只读浏览</span>`;
+    status.innerHTML=`<span>${dirs} 个文件夹 · ${files} 个文件 · 合计 ${fsFmtSize(sz)}</span><span>已选 ${fsState.selected.size} 项 · 支持文本文件新建/编辑</span>`;
   }
+  const canEdit=e=>!e.dir&&e.kind==='text'&&e.size<=2097152;
   if(!items.length){box.innerHTML='<div class="fs-empty">没有匹配的文件或目录</div>';return}
   if(fsState.view==='icons'){
     box.innerHTML='<div class="fs-icons">'+items.map((e,idx)=>{
@@ -4719,10 +4905,11 @@ function fsRender(){
         <div class="fs-ico"><span class="fs-badge ${e.kind}">${fsKindLabel[e.kind]||'FILE'}</span></div>
         <div class="fs-cap" title="${esc(e.name)}">${esc(e.name)}</div>
         <div class="fs-sub">${e.dir?'文件夹':fsFmtSize(e.size)}</div>
+        ${canEdit(e)?`<div style="margin-top:5px"><button class="secondary small" onclick="event.stopPropagation();fsEdit('${esc(e.path).replace(/'/g,"\\'")}')">编辑</button></div>`:''}
       </div>`
     }).join('')+'</div>';
   }else{
-    box.innerHTML='<div class="table-wrap"><table class="fs-table"><thead><tr><th style="width:32px"></th><th>名称</th><th style="width:110px">大小</th><th style="width:140px">修改时间</th><th style="width:70px">类型</th><th style="width:70px">权限</th><th style="width:56px"></th></tr></thead><tbody>'+
+    box.innerHTML='<div class="table-wrap"><table class="fs-table"><thead><tr><th style="width:32px"></th><th>名称</th><th style="width:110px">大小</th><th style="width:140px">修改时间</th><th style="width:70px">类型</th><th style="width:70px">权限</th><th style="width:130px"></th></tr></thead><tbody>'+
     items.map((e,idx)=>{
       const sel=fsState.selected.has(e.path)?' sel':'';
       return `<tr class="${sel}"><td><input type="checkbox" ${sel?'checked':''} onchange="fsToggleSelIdx(${idx},this.checked)"></td>
@@ -4731,7 +4918,7 @@ function fsRender(){
       <td class="muted">${fsFmtTime(e.mtime)}</td>
       <td class="muted">${esc(e.kind)}</td>
       <td class="muted">${esc(e.perm)}</td>
-      <td>${e.dir?'':`<button class="secondary small" onclick="fsDownloadIdx(${idx})">下载</button>`}</td></tr>`
+      <td>${e.dir?'':(canEdit(e)?`<button class="small" onclick="fsEdit('${esc(e.path).replace(/'/g,"\\'")}')">编辑</button> `:'')+`<button class="secondary small" onclick="fsDownloadIdx(${idx})">下载</button>`}</td></tr>`
     }).join('')+'</tbody></table></div>';
   }
 }
@@ -4761,6 +4948,7 @@ async function fsPreview(path){
     try{const d=await fsJson('/api/fs/preview?path='+encodeURIComponent(path));body.innerHTML=`<pre>${esc(d.text)}</pre>${d.truncated?`<div class="muted" style="margin-top:6px">文件较大，仅显示前 ${fsFmtSize(d.text.length)} 预览</div>`:''}`}
     catch(err){body.innerHTML=`<div class="fs-empty">${esc(err.message)}</div>`}
   }else{body.innerHTML=`<div class="fs-empty">此类型不支持在线预览，可点击右上角下载</div>`}
+  document.getElementById('fs-prev-edit').style.display=(kind==='text'&&e&&e.size<=2097152)?'':'none';
   document.getElementById('fs-preview').style.display='flex';
 }
 function fsClosePreview(){document.getElementById('fs-preview').style.display='none';const b=document.getElementById('fs-prev-body');b.innerHTML='';fsState.previewPath=''}
@@ -4791,6 +4979,60 @@ async function fsZip(items,label){
 }
 function fsZipSelected(){const items=[...fsState.selected].map(p=>p.startsWith(fsState.path+'/')?p.slice(fsState.path.length+1):p.split('/').pop());fsZip(items,fsState.path.split('/').pop()||'download')}
 function fsZipCurrent(){fsZip([],fsState.path.split('/').pop()||'download')}
+function fsEdInfo(){
+  const t=document.getElementById('fs-ed-text').value;
+  const lines=t?t.split('\n').length:1;
+  document.getElementById('fs-ed-info').textContent=`${new TextEncoder().encode(t).length} 字节 · ${lines} 行${fsState.editorDirty?' · 未保存':''}`;
+}
+function fsEditorDirty(){
+  const t=document.getElementById('fs-ed-text').value;
+  fsState.editorDirty=t!==fsState.editorOrig;
+  fsEdInfo();
+}
+async function fsEdit(path){
+  try{
+    const d=await fsJson('/api/fs/edit?path='+encodeURIComponent(path));
+    fsState.editorPath=d.path;fsState.editorOrig=d.text;fsState.editorDirty=false;
+    document.getElementById('fs-ed-title').textContent='编辑 · '+d.path.split('/').pop();
+    document.getElementById('fs-ed-path').textContent=d.path;
+    document.getElementById('fs-ed-text').value=d.text;
+    document.getElementById('fs-editor').style.display='flex';
+    fsEdInfo();
+    setTimeout(()=>document.getElementById('fs-ed-text').focus(),50);
+  }catch(e){toast('打开编辑失败：'+e.message)}
+}
+function fsCloseEditor(){
+  if(fsState.editorDirty&&!confirm('有未保存的修改，确定关闭吗？'))return;
+  document.getElementById('fs-editor').style.display='none';
+  fsState.editorPath='';fsState.editorDirty=false;
+}
+async function fsSaveEditor(){
+  if(!fsState.editorPath)return;
+  const text=document.getElementById('fs-ed-text').value;
+  try{
+    const d=await fsJson('/api/fs/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:fsState.editorPath,text:text})});
+    fsState.editorOrig=text;fsState.editorDirty=false;fsEdInfo();
+    toast('已保存 '+fsFmtSize(d.size)+(d.backup?'，已自动备份':''));
+    if(fsState.path)fsLoad(fsState.path,true);
+  }catch(e){toast('保存失败：'+e.message)}
+}
+function fsNewFile(){
+  document.getElementById('fs-new-dir').textContent=fsState.path||'/';
+  document.getElementById('fs-new-name').value='';
+  document.getElementById('fs-new-text').value='';
+  document.getElementById('fs-new-modal').style.display='flex';
+  setTimeout(()=>document.getElementById('fs-new-name').focus(),50);
+}
+function fsCloseNew(){document.getElementById('fs-new-modal').style.display='none'}
+async function fsCreateFile(){
+  const name=(document.getElementById('fs-new-name').value||'').trim();
+  if(!name){toast('请输入文件名');return}
+  try{
+    const d=await fsJson('/api/fs/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir:fsState.path,name:name,text:document.getElementById('fs-new-text').value})});
+    fsCloseNew();toast('已创建 '+d.path.split('/').pop());
+    if(fsState.path)fsLoad(fsState.path,true);
+  }catch(e){toast('新建失败：'+e.message)}
+}
 async function fsTreeRender(){
   const el=document.getElementById('fs-tree');el.innerHTML='<div class="muted" style="padding:6px;font-size:12px">目录树加载中...</div>';
   const roots=fsState.roots.filter(r=>fsState.path===r||fsState.path.startsWith(r+'/'));
@@ -4806,6 +5048,15 @@ async function fsTreeRender(){
 }
 function fsTreeGo(i){if(fsState.treePaths&&fsState.treePaths[i])fsLoad(fsState.treePaths[i])}
 document.addEventListener('keydown',e=>{
+  if(document.getElementById('fs-editor').style.display==='flex'){
+    if(e.key==='Escape')fsCloseEditor();
+    else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();fsSaveEditor()}
+    return;
+  }
+  if(document.getElementById('fs-new-modal').style.display==='flex'){
+    if(e.key==='Escape')fsCloseNew();
+    return;
+  }
   if(document.getElementById('fs-preview').style.display==='flex'){
     if(e.key==='Escape')fsClosePreview();
     else if(e.key==='ArrowLeft')fsPrevFile(-1);
