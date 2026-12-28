@@ -1,13 +1,21 @@
-use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::net::TcpStream;
-use std::sync::Mutex;
-use std::thread;
-use std::time::{Duration, Instant};
 use crate::common::*;
+#[cfg(unix)]
+use std::collections::{HashMap, HashSet};
+#[cfg(unix)]
+use std::fs;
+#[cfg(unix)]
+use std::sync::Mutex;
+#[cfg(unix)]
+use std::thread;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+#[cfg(windows)]
+use crate::sysmon_win::sys_overview_json;
 
 // ---------------- System Monitor ----------------
 
+#[cfg(unix)]
 pub(crate) fn read_cpu_jiffies() -> Vec<(u64, u64)> {
     let mut out = Vec::new();
     let txt = fs::read_to_string("/proc/stat").unwrap_or_default();
@@ -40,6 +48,7 @@ pub(crate) fn read_cpu_jiffies() -> Vec<(u64, u64)> {
     out
 }
 
+#[cfg(unix)]
 pub(crate) struct RawProc {
     pub(crate) pid: i32,
     pub(crate) comm: String,
@@ -50,6 +59,7 @@ pub(crate) struct RawProc {
     pub(crate) cmdline: String,
 }
 
+#[cfg(unix)]
 pub(crate) fn snapshot_procs() -> Vec<RawProc> {
     let mut list = Vec::new();
     let rd = match fs::read_dir("/proc") {
@@ -104,10 +114,13 @@ pub(crate) fn handle_sys_api(stream: &mut TcpStream, method: &str, path: &str, _
 }
 
 // Short TTL response cache: multiple/tab-refresh requests within 2s reuse the last snapshot.
+#[cfg(unix)]
 pub(crate) static SYS_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 // Previous full sample for period-averaged per-process CPU (avoids self-observation spikes).
+#[cfg(unix)]
 pub(crate) static LAST_SYS_SAMPLE: Mutex<Option<(Instant, u64, HashMap<i32, u64>)>> = Mutex::new(None);
 
+#[cfg(unix)]
 pub(crate) fn sys_overview_json() -> String {
     if let Ok(g) = SYS_CACHE.lock() {
         if let Some((ts, ref body)) = *g {
@@ -123,6 +136,7 @@ pub(crate) fn sys_overview_json() -> String {
     body
 }
 
+#[cfg(unix)]
 pub(crate) fn sys_overview_json_uncached() -> String {
     let page_size: f64 = 4096.0;
 
@@ -469,6 +483,7 @@ pub(crate) fn sys_overview_json_uncached() -> String {
     )
 }
 
+#[cfg(unix)]
 pub(crate) fn read_meminfo() -> HashMap<&'static str, f64> {
     let mut m = HashMap::new();
     let keys: [&'static str; 7] = ["MemTotal", "MemFree", "MemAvailable", "Cached", "Buffers", "SwapTotal", "SwapFree"];

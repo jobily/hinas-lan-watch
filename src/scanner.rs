@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+#[cfg(unix)]
 use std::fs;
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::process::{Command, Stdio};
@@ -12,9 +13,18 @@ pub(crate) const MAX_HISTORY: usize = 200;
 pub(crate) const OFFLINE_AFTER_MISSES: u32 = 4;
 
 // ---------------- Scanning ----------------
+#[cfg(unix)]
 pub(crate) fn ping_ip(ip: &str) -> bool {
     Command::new("ping")
         .args(["-c", "1", "-W", "1", ip])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(windows)]
+pub(crate) fn ping_ip(ip: &str) -> bool {
+    Command::new("ping")
+        .args(["-n", "1", "-w", "1000", ip])
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .status().map(|s| s.success()).unwrap_or(false)
 }
@@ -45,13 +55,25 @@ pub(crate) fn parallel_filter(items: Vec<String>, batch: usize, f: fn(&str) -> b
 }
 
 pub(crate) fn valid_mac(mac: &str) -> bool {
-    let parts: Vec<&str> = mac.split(':').collect();
+    let parts: Vec<&str> = if mac.contains(':') {
+        mac.split(':').collect()
+    } else if mac.contains('-') {
+        mac.split('-').collect()
+    } else {
+        return false;
+    };
+    let norm = parts.join(":");
     parts.len() == 6
         && parts.iter().all(|p| p.len() == 2 && u8::from_str_radix(p, 16).is_ok())
-        && mac != "00:00:00:00:00:00"
-        && mac != "ff:ff:ff:ff:ff:ff"
+        && norm != "00:00:00:00:00:00"
+        && norm != "ff:ff:ff:ff:ff:ff"
 }
 
+fn norm_mac(mac: &str) -> String {
+    mac.trim().replace('-', ":").to_lowercase()
+}
+
+#[cfg(unix)]
 pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     if let Ok(content) = fs::read_to_string("/proc/net/arp") {
@@ -68,6 +90,35 @@ pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
     map
 }
 
+/// Windows `arp -a` format:
+///   Internet Address      Physical Address      Type
+///   192.168.1.1            aa-bb-cc-dd-ee-ff     dynamic
+#[cfg(windows)]
+pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let out = cached_cmd(3000, "arp", &["-a"]);
+    for line in out.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 3 { continue; }
+        if !parts[0].starts_with(&format!("{}.", subnet)) { continue; }
+        let mac = norm_mac(parts[1]);
+        if valid_mac(&mac) {
+            map.insert(parts[0].to_string(), mac);
+        }
+    }
+    map
+}
+
+fn detect_local_ip() -> Option<String> {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("192.168.1.1:80").is_ok() {
+            return sock.local_addr().ok().map(|a| a.ip().to_string());
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
 pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
     let mut local_ip = None;
     let mut iface = None;
@@ -80,11 +131,7 @@ pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
             }
         }
     }
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("192.168.1.1:80").is_ok() {
-            local_ip = sock.local_addr().ok().map(|a| a.ip().to_string());
-        }
-    }
+    local_ip = detect_local_ip();
     let mut local_mac = None;
     let candidates: Vec<String> = iface.clone().into_iter().chain(vec!["wlan0".to_string(), "eth0".to_string()]).collect();
     for name in candidates {
@@ -92,6 +139,19 @@ pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
             let addr = addr.trim().to_lowercase();
             if valid_mac(&addr) { local_mac = Some(addr); break; }
         }
+    }
+    (local_ip, local_mac)
+}
+
+#[cfg(windows)]
+pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
+    let local_ip = detect_local_ip();
+    let mut local_mac = None;
+    let out = cached_cmd(60000, "getmac", &["/fo", "csv", "/nh"]);
+    for line in out.lines() {
+        let first = line.split(',').next().unwrap_or("").trim().trim_matches('"');
+        let mac = norm_mac(first);
+        if valid_mac(&mac) { local_mac = Some(mac); break; }
     }
     (local_ip, local_mac)
 }

@@ -159,6 +159,16 @@ pub(crate) struct Config {
     pub(crate) fs_root: String,
 }
 
-pub(crate) fn state_path_global() -> &'static str {
-    "/mnt/sda1/lan_watch/state.json"
+pub(crate) fn state_path_default() -> String {
+    #[cfg(windows)]
+    {
+        let base = std::env::current_exe().ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        base.join("state.json").to_string_lossy().into_owned()
+    }
+    #[cfg(not(windows))]
+    {
+        "/mnt/sda1/lan_watch/state.json".to_string()
+    }
 }

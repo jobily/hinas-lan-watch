@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::fs;
 use std::io::Write;
 use std::net::TcpStream;
@@ -49,6 +50,12 @@ impl JVal {
     }
     pub(crate) fn as_i64(&self) -> Option<i64> {
         match self { JVal::Num(n) => Some(*n as i64), _ => None }
+    }
+    pub(crate) fn as_f64(&self) -> Option<f64> {
+        match self { JVal::Num(n) => Some(*n), _ => None }
+    }
+    pub(crate) fn as_obj(&self) -> Option<&BTreeMap<String, JVal>> {
+        match self { JVal::Obj(m) => Some(m), _ => None }
     }
     pub(crate) fn as_bool(&self) -> Option<bool> {
         match self { JVal::Bool(b) => Some(*b), _ => None }
@@ -221,6 +228,7 @@ pub(crate) fn api_json(stream: &mut TcpStream, status: &str, body: &str) {
     http_response(stream, status, "application/json; charset=utf-8", body.as_bytes());
 }
 
+#[cfg(unix)]
 pub(crate) fn j_ok(msg: &str) -> String {
     format!("{{\"ok\":true,\"message\":\"{}\"}}", json_esc(msg))
 }
@@ -272,18 +280,22 @@ pub(crate) fn cached_cmd(ttl_ms: u64, cmd: &str, args: &[&str]) -> String {
     out
 }
 
+#[cfg(unix)]
 pub(crate) fn svc_active(svc: &str) -> bool {
     run_cmd("systemctl", &["is-active", svc]).1.trim() == "active"
 }
 
+#[cfg(unix)]
 pub(crate) fn svc_enabled(svc: &str) -> bool {
     run_cmd("systemctl", &["is-enabled", svc]).1.trim().starts_with("enabled")
 }
 
+#[cfg(unix)]
 pub(crate) fn unit_exists(unit: &str) -> bool {
     run_cmd("systemctl", &["cat", unit]).0
 }
 
+#[cfg(unix)]
 pub(crate) fn find_bin(cands: &[&str]) -> Option<String> {
     for p in cands {
         if fs::metadata(p).map(|m| m.is_file()).unwrap_or(false) {
@@ -294,6 +306,7 @@ pub(crate) fn find_bin(cands: &[&str]) -> Option<String> {
 }
 
 
+#[cfg(unix)]
 pub(crate) fn json_num(v: &JVal, key: &str) -> Option<i64> {
     match v.get(key) {
         Some(JVal::Num(n)) => Some(*n as i64),
@@ -302,10 +315,12 @@ pub(crate) fn json_num(v: &JVal, key: &str) -> Option<i64> {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn json_str(v: &JVal, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
 }
 
+#[cfg(unix)]
 pub(crate) fn jval_to_json(v: &JVal) -> String {
     match v {
         JVal::Null => "null".to_string(),
@@ -325,6 +340,7 @@ pub(crate) fn jval_to_json(v: &JVal) -> String {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn query_get(q: &str, key: &str) -> String {
     for pair in q.split('&') {
         if let Some(pos) = pair.find('=') {
@@ -365,6 +381,7 @@ pub(crate) fn fs_query_get(q: &str, key: &str) -> String {
 }
 
 
+#[cfg(unix)]
 pub(crate) fn read_trim(path: &str) -> String {
     fs::read(path)
         .map(|b| {

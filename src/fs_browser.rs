@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 use crate::common::*;
 use crate::config::*;
+use crate::platform::*;
 
 // ---------------- h5ai-compatible File Browser ----------------
 pub(crate) const FS_MAX_ZIP_FILES: usize = 500;
@@ -30,13 +30,26 @@ pub(crate) fn fs_roots(cfg: &Config) -> Vec<PathBuf> {
         let p = PathBuf::from(&cfg.fs_root);
         return if p.is_dir() { vec![p] } else { vec![] };
     }
-    let mut out = Vec::new();
-    for r in ["/mnt", "/sharedfolders", "/srv", "/media", "/home", "/opt"] {
-        let p = PathBuf::from(r);
-        if p.is_dir() { out.push(p); }
+    #[cfg(windows)]
+    {
+        let mut out = Vec::new();
+        for ch in b'A'..=b'Z' {
+            let p = PathBuf::from(format!("{}:\\", ch as char));
+            if p.is_dir() { out.push(p); }
+        }
+        if out.is_empty() { out.push(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("C:\\"))); }
+        out
     }
-    if out.is_empty() { out.push(PathBuf::from("/")); }
-    out
+    #[cfg(not(windows))]
+    {
+        let mut out = Vec::new();
+        for r in ["/mnt", "/sharedfolders", "/srv", "/media", "/home", "/opt"] {
+            let p = PathBuf::from(r);
+            if p.is_dir() { out.push(p); }
+        }
+        if out.is_empty() { out.push(PathBuf::from("/")); }
+        out
+    }
 }
 
 pub(crate) fn fs_allowed_roots(cfg: &Config) -> Vec<PathBuf> {
@@ -44,18 +57,7 @@ pub(crate) fn fs_allowed_roots(cfg: &Config) -> Vec<PathBuf> {
 }
 
 pub(crate) fn fs_resolve(input: &str, cfg: &Config) -> Result<PathBuf, String> {
-    if input.is_empty() { return Err("缺少路径参数".to_string()); }
-    let mut norm = PathBuf::new();
-    for c in Path::new(input).components() {
-        match c {
-            Component::RootDir => norm.push("/"),
-            Component::CurDir => {}
-            Component::ParentDir => { norm.pop(); }
-            Component::Normal(s) => norm.push(s),
-            _ => {}
-        }
-    }
-    if !norm.is_absolute() { return Err("路径必须为绝对路径".to_string()); }
+    let norm = fs_norm_abs(input)?;
     let canon = fs::canonicalize(&norm).map_err(|_| "路径不存在或不可访问".to_string())?;
     let roots = fs_allowed_roots(cfg);
     if roots.is_empty() || !roots.iter().any(|r| canon.starts_with(r)) {
@@ -182,8 +184,8 @@ pub(crate) fn fs_read_entries(dir: &Path, hide_dot: bool) -> Vec<FsEntry> {
             path: e.path(),
             dir: is_dir,
             size: if is_dir { 0 } else { md.len() },
-            mtime: md.mtime(),
-            mode: md.mode(),
+            mtime: meta_mtime(&md),
+            mode: meta_mode(&md),
         });
     }
     out
@@ -193,13 +195,13 @@ pub(crate) fn fs_entry_json(e: &FsEntry) -> String {
     let perm = format!("{:03o}", e.mode & 0o777);
     format!(
         "{{\"name\":{},\"path\":{},\"dir\":{},\"size\":{},\"mtime\":{},\"kind\":{},\"perm\":{}}}",
-        jstr(&e.name), jstr(&e.path.to_string_lossy()), e.dir, e.size, e.mtime,
+        jstr(&e.name), jstr(&path_display(&e.path)), e.dir, e.size, e.mtime,
         jstr(e.kind), jstr(&perm)
     )
 }
 
 pub(crate) fn fs_roots_json(cfg: &Config) -> String {
-    let items: Vec<String> = fs_roots(cfg).iter().map(|p| jstr(&p.to_string_lossy())).collect();
+    let items: Vec<String> = fs_roots(cfg).iter().map(|p| jstr(&path_display(p))).collect();
     format!("{{\"ok\":true,\"roots\":[{}]}}", items.join(","))
 }
 
@@ -230,10 +232,10 @@ pub(crate) fn fs_list_json(p: &Path, sort: &str, order: &str, folders: &str, fil
         if e.dir { ndirs += 1; } else { nfiles += 1; total = total.saturating_add(e.size); }
         fs_entry_json(e)
     }).collect();
-    let parent = p.parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    let parent = p.parent().map(|x| path_display(x)).unwrap_or_default();
     format!(
         "{{\"ok\":true,\"path\":{},\"parent\":{},\"entries\":[{}],\"dirs\":{},\"files\":{},\"totalSize\":{},\"totalSizeText\":{}}}",
-        jstr(&p.to_string_lossy()), jstr(&parent), items.join(","),
+        jstr(&path_display(p)), jstr(&parent), items.join(","),
         ndirs, nfiles, total, jstr(&fs_human_size(total))
     )
 }
@@ -243,9 +245,9 @@ pub(crate) fn fs_tree_json(p: &Path) -> String {
     entries.retain(|e| e.dir);
     entries.sort_by(|a, b| fs_nat_cmp(&a.name, &b.name));
     let items: Vec<String> = entries.iter().map(|e| {
-        format!("{{\"name\":{},\"path\":{}}}", jstr(&e.name), jstr(&e.path.to_string_lossy()))
+        format!("{{\"name\":{},\"path\":{}}}", jstr(&e.name), jstr(&path_display(&e.path)))
     }).collect();
-    format!("{{\"ok\":true,\"path\":{},\"dirs\":[{}]}}", jstr(&p.to_string_lossy()), items.join(","))
+    format!("{{\"ok\":true,\"path\":{},\"dirs\":[{}]}}", jstr(&path_display(p)), items.join(","))
 }
 
 pub(crate) fn fs_search_json(p: &Path, q: &str, limit: usize) -> String {
@@ -257,13 +259,13 @@ pub(crate) fn fs_search_json(p: &Path, q: &str, limit: usize) -> String {
         if out.len() >= limit || start.elapsed().as_secs() >= 3 { break; }
         for e in fs_read_entries(&cur, true) {
             if out.len() >= limit { break; }
-            if !ql.is_empty() && !e.name.to_lowercase().contains(&ql) && !e.path.to_string_lossy().to_lowercase().contains(&ql) { continue; }
+            if !ql.is_empty() && !e.name.to_lowercase().contains(&ql) && !path_display(&e.path).to_lowercase().contains(&ql) { continue; }
             out.push(fs_entry_json(&e));
             if e.dir && depth < 8 { stack.push((e.path, depth + 1)); }
         }
     }
     format!("{{\"ok\":true,\"root\":{},\"query\":{},\"results\":[{}],\"truncated\":{}}}",
-        jstr(&p.to_string_lossy()), jstr(q), out.join(","), out.len() >= limit)
+        jstr(&path_display(p)), jstr(q), out.join(","), out.len() >= limit)
 }
 
 pub(crate) fn fs_preview_json(p: &Path, max: usize) -> String {
@@ -291,6 +293,18 @@ pub(crate) fn fs_editable(name: &str) -> bool {
 
 pub(crate) fn fs_norm_abs(input: &str) -> Result<PathBuf, String> {
     if input.is_empty() { return Err("缺少路径参数".to_string()); }
+    #[cfg(windows)]
+    let input_owned = if input.starts_with('/') || input.starts_with('\\') {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("C:\\"));
+        let prefix = cwd.components().next()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .unwrap_or_else(|| "C:".to_string());
+        format!("{}{}", prefix, input)
+    } else {
+        input.to_string()
+    };
+    #[cfg(windows)]
+    let input = input_owned.as_str();
     let mut norm = PathBuf::new();
     for c in Path::new(input).components() {
         match c {
@@ -298,7 +312,7 @@ pub(crate) fn fs_norm_abs(input: &str) -> Result<PathBuf, String> {
             Component::CurDir => {}
             Component::ParentDir => { norm.pop(); }
             Component::Normal(s) => norm.push(s),
-            _ => {}
+            Component::Prefix(p) => norm.push(p.as_os_str()),
         }
     }
     if !norm.is_absolute() { return Err("路径必须为绝对路径".to_string()); }
@@ -321,6 +335,12 @@ pub(crate) fn fs_valid_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name == "." || name == ".." { return Err("名称不合法".to_string()); }
     if name.contains('/') || name.contains('\\') || name.contains('\0') {
         return Err("名称不能包含路径分隔符".to_string());
+    }
+    #[cfg(windows)]
+    if name.contains(':') || name.contains('<') || name.contains('>') || name.contains('"')
+        || name.contains('|') || name.contains('?') || name.contains('*')
+        || name.ends_with('.') || name.ends_with(' ') {
+        return Err("名称包含 Windows 非法字符".to_string());
     }
     if name.starts_with('.') { return Err("不允许以点开头的隐藏名称".to_string()); }
     if name.len() > 255 { return Err("名称过长（最多 255 字节）".to_string()); }
@@ -356,7 +376,7 @@ pub(crate) fn fs_edit_json(input: &str, cfg: &Config) -> String {
         Err(_) => return j_err("文件不是有效的 UTF-8 文本，无法安全编辑"),
     };
     format!("{{\"ok\":true,\"path\":{},\"text\":{},\"size\":{}}}",
-        jstr(&p.to_string_lossy()), jstr(&text), md.len())
+        jstr(&path_display(&p)), jstr(&text), md.len())
 }
 
 pub(crate) fn fs_atomic_write(p: &Path, text: &str, perm: Option<std::fs::Permissions>) -> Result<(), String> {
@@ -398,7 +418,7 @@ pub(crate) fn fs_save_text(input: &str, text: &str, cfg: &Config) -> String {
         return j_err(&e);
     }
     format!("{{\"ok\":true,\"path\":{},\"size\":{},\"backup\":{}}}",
-        jstr(&p.to_string_lossy()), text.len(), jstr(&bak.to_string_lossy()))
+        jstr(&path_display(&p)), text.len(), jstr(&path_display(&bak)))
 }
 
 pub(crate) fn fs_create_text(dir_s: &str, name: &str, text: &str, cfg: &Config) -> String {
@@ -409,7 +429,7 @@ pub(crate) fn fs_create_text(dir_s: &str, name: &str, text: &str, cfg: &Config) 
     if text.len() as u64 > FS_MAX_EDIT_BYTES { return j_err("内容超过 2MB 限制"); }
     if fs::symlink_metadata(&p).is_ok() { return j_err("文件已存在"); }
     if let Err(e) = fs_atomic_write(&p, text, None) { return j_err(&e); }
-    format!("{{\"ok\":true,\"path\":{},\"size\":{}}}", jstr(&p.to_string_lossy()), text.len())
+    format!("{{\"ok\":true,\"path\":{},\"size\":{}}}", jstr(&path_display(&p)), text.len())
 }
 
 pub(crate) const FS_MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
@@ -472,7 +492,7 @@ pub(crate) fn fs_handle_upload(
             return Err("保存上传文件失败".to_string());
         }
         Ok(format!("{{\"ok\":true,\"path\":{},\"name\":{},\"size\":{}}}",
-            jstr(&target.to_string_lossy()), jstr(&name), content_length))
+            jstr(&path_display(&target)), jstr(&name), content_length))
     })();
     match res {
         Ok(json) => api_json(stream, "200 OK", &json),
@@ -489,7 +509,7 @@ pub(crate) fn fs_create_dir(dir_s: &str, name: &str, cfg: &Config) -> String {
         if fs::symlink_metadata(&target).is_ok() { return Err("名称已存在".to_string()); }
         fs::create_dir(&target).map_err(|e| format!("创建文件夹失败：{}", e))?;
         Ok(format!("{{\"ok\":true,\"path\":{},\"name\":{}}}",
-            jstr(&target.to_string_lossy()), jstr(name)))
+            jstr(&path_display(&target)), jstr(name)))
     })();
     match res { Ok(j) => j, Err(e) => j_err(&e) }
 }
@@ -505,7 +525,7 @@ pub(crate) fn fs_rename_item(path_s: &str, name: &str, cfg: &Config) -> String {
             fs::rename(&p, &target).map_err(|e| format!("重命名失败：{}", e))?;
         }
         Ok(format!("{{\"ok\":true,\"path\":{},\"name\":{}}}",
-            jstr(&target.to_string_lossy()), jstr(name)))
+            jstr(&path_display(&target)), jstr(name)))
     })();
     match res { Ok(j) => j, Err(e) => j_err(&e) }
 }
@@ -641,16 +661,16 @@ pub(crate) fn fs_info_json(path_s: &str, cfg: &Config) -> String {
         Err(_) => return j_err("无法读取文件信息"),
     };
     let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let parent = p.parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    let parent = p.parent().map(|x| path_display(x)).unwrap_or_default();
     let is_dir = md.is_dir();
     let kind = fs_kind(&name, is_dir);
-    let perm = format!("{:04o}", md.mode() & 0o7777);
+    let perm = format!("{:04o}", meta_mode(&md) & 0o7777);
     let children = if is_dir { fs::read_dir(&p).map(|r| r.count()).unwrap_or(0) } else { 0 };
     format!(
         "{{\"ok\":true,\"name\":{},\"path\":{},\"parent\":{},\"dir\":{},\"kind\":{},\"size\":{},\"perm\":{},\"uid\":{},\"gid\":{},\"ino\":{},\"nlink\":{},\"mtime\":{},\"atime\":{},\"ctime\":{},\"editable\":{},\"children\":{},\"humanSize\":{}}}",
-        jstr(&name), jstr(&p.to_string_lossy()), jstr(&parent), is_dir, jstr(kind),
-        if is_dir { 0 } else { md.len() }, jstr(&perm), md.uid(), md.gid(), md.ino(), md.nlink(),
-        md.mtime(), md.atime(), md.ctime(),
+        jstr(&name), jstr(&path_display(&p)), jstr(&parent), is_dir, jstr(kind),
+        if is_dir { 0 } else { md.len() }, jstr(&perm), meta_uid(&md), meta_gid(&md), meta_ino(&md), meta_nlink(&md),
+        meta_mtime(&md), meta_atime(&md), meta_ctime(&md),
         !is_dir && fs_editable(&name) && md.len() <= FS_MAX_EDIT_BYTES,
         children, jstr(&fs_human_size(md.len()))
     )
@@ -777,7 +797,7 @@ pub(crate) fn fs_collect_zip(p: &Path, arc: &str, out: &mut Vec<ZipItem>, count:
     if *count > FS_MAX_ZIP_FILES { return Err("打包文件数超过上限 (500)".to_string()); }
     let md = fs::metadata(p).map_err(|_| "无法读取文件或目录".to_string())?;
     if md.is_dir() {
-        out.push(ZipItem { name: format!("{}/", arc), path: p.to_path_buf(), is_dir: true, size: 0, crc: 0, mtime: md.mtime() });
+        out.push(ZipItem { name: format!("{}/", arc), path: p.to_path_buf(), is_dir: true, size: 0, crc: 0, mtime: meta_mtime(&md) });
         let rd = fs::read_dir(p).map_err(|_| "无法读取目录".to_string())?;
         let mut kids: Vec<_> = rd.flatten().collect();
         kids.sort_by_key(|e| e.file_name());
@@ -802,7 +822,7 @@ pub(crate) fn fs_collect_zip(p: &Path, arc: &str, out: &mut Vec<ZipItem>, count:
                 Err(_) => break,
             }
         }
-        out.push(ZipItem { name: arc.to_string(), path: p.to_path_buf(), is_dir: false, size: sz, crc: crc ^ 0xFFFFFFFF, mtime: md.mtime() });
+        out.push(ZipItem { name: arc.to_string(), path: p.to_path_buf(), is_dir: false, size: sz, crc: crc ^ 0xFFFFFFFF, mtime: meta_mtime(&md) });
         *count += 1;
     }
     Ok(())

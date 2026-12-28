@@ -14,11 +14,16 @@
 mod common;
 mod config;
 mod fs_browser;
-mod frp;
 mod http;
+mod platform;
 mod scanner;
 mod sysmon;
 mod web_ui;
+#[cfg(windows)]
+mod sysmon_win;
+#[cfg(unix)]
+mod frp;
+#[cfg(unix)]
 mod wireguard;
 
 use std::net::TcpListener;
@@ -26,7 +31,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::config::{load_state, state_path_global, AppState, Config};
+use crate::config::{load_state, state_path_default, AppState, Config};
 use crate::http::handle_client;
 use crate::scanner::run_scan;
 
@@ -38,7 +43,7 @@ fn parse_args() -> Config {
         port: 18090,
         subnet: "192.168.1".to_string(),
         interval: 30,
-        data: state_path_global().to_string(),
+        data: state_path_default(),
         title: "内网设备监控 · 比特米盒".to_string(),
         fs_root: String::new(),
     };
