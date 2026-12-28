@@ -1,13 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::io::{Write};
+use std::net::{TcpStream};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::common::*;
 use crate::config::*;
 
@@ -101,24 +98,24 @@ pub(crate) fn wg_strip_inline(key: &str, val: &str) -> String {
 
 #[derive(Clone, Default)]
 pub(crate) struct WgIface {
-    address: String,
-    port: String,
-    private_key: String,
-    dns: String,
-    mtu: String,
-    post_up: String,
-    post_down: String,
-    table: String,
-    extra: Vec<String>,
+    pub(crate) address: String,
+    pub(crate) port: String,
+    pub(crate) private_key: String,
+    pub(crate) dns: String,
+    pub(crate) mtu: String,
+    pub(crate) post_up: String,
+    pub(crate) post_down: String,
+    pub(crate) table: String,
+    pub(crate) extra: Vec<String>,
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct WgPeer {
-    name: String,
+    pub(crate) name: String,
     public_key: String,
-    preshared_key: String,
-    allowed_ips: String,
-    keepalive: String,
+    pub(crate) preshared_key: String,
+    pub(crate) allowed_ips: String,
+    pub(crate) keepalive: String,
 }
 
 pub(crate) fn parse_wg_conf(raw: &str) -> (WgIface, Vec<WgPeer>) {
@@ -247,7 +244,7 @@ pub(crate) fn validate_wg_fields(ic: &WgIface, peers: &[WgPeer]) -> Result<(), S
     Ok(())
 }
 
-pub(crate) struct WgCandidate { dir: String, path: String, stripped: String }
+pub(crate) struct WgCandidate { pub(crate) dir: String, pub(crate) path: String, pub(crate) stripped: String }
 
 pub(crate) fn wg_prepare_candidate(iface: &str, content: &str) -> Result<WgCandidate, String> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);

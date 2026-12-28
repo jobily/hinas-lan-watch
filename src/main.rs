@@ -1,3 +1,16 @@
+//! lan_watch — zero-dependency LAN device monitor and NAS Web console.
+//!
+//! Module layout:
+//! - `common`     : JSON/URL/HTML codecs, command runner and shared helpers
+//! - `config`     : CLI configuration, device model and state persistence
+//! - `scanner`    : ARP / ICMP / TCP LAN discovery
+//! - `http`       : HTTP request parsing and top-level router
+//! - `frp`        : FRP server/client configuration
+//! - `wireguard`  : WireGuard server and peer management
+//! - `fs_browser` : h5ai-style file browser, text editor and ZIP streaming
+//! - `sysmon`     : CPU / memory / disk / process / service telemetry
+//! - `web_ui`     : embedded single-page UI asset (`web/index.html`)
+
 mod common;
 mod config;
 mod fs_browser;
@@ -8,17 +21,19 @@ mod sysmon;
 mod web_ui;
 mod wireguard;
 
+use std::net::TcpListener;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
-use std::net::TcpListener;
 
-use crate::common::*;
-use crate::config::*;
+use crate::config::{load_state, state_path_global, AppState, Config};
 use crate::http::handle_client;
-use crate::scanner::{run_scan, state_path_global};
+use crate::scanner::run_scan;
 
-fn main() {
+type SharedState = Arc<Mutex<AppState>>;
+type ScanTrigger = Arc<(Mutex<bool>, Condvar)>;
+
+fn parse_args() -> Config {
     let mut cfg = Config {
         port: 18090,
         subnet: "192.168.1".to_string(),
@@ -41,28 +56,34 @@ fn main() {
         }
         i += 2;
     }
+    cfg
+}
 
-    let devices = load_state(&cfg.data);
-    let st = Arc::new(Mutex::new(AppState {
-        devices, last_scan: 0, scanning: false, scan_count: 0,
-        subnet: cfg.subnet.clone(), interval: cfg.interval,
+fn spawn_scanner(st: SharedState, trigger: ScanTrigger, cfg: &Config) {
+    let subnet = cfg.subnet.clone();
+    let data_path = cfg.data.clone();
+    let interval = cfg.interval;
+    thread::spawn(move || loop {
+        run_scan(&st, &subnet, &data_path);
+        let (lock, cvar) = &*trigger;
+        let guard = lock.lock().unwrap();
+        let _ = cvar.wait_timeout(guard, Duration::from_secs(interval)).unwrap();
+    });
+}
+
+fn main() {
+    let cfg = Arc::new(parse_args());
+    let st: SharedState = Arc::new(Mutex::new(AppState {
+        devices: load_state(&cfg.data),
+        last_scan: 0,
+        scanning: false,
+        scan_count: 0,
+        subnet: cfg.subnet.clone(),
+        interval: cfg.interval,
     }));
-    let trigger = Arc::new((Mutex::new(false), Condvar::new()));
-    let cfg = Arc::new(cfg);
+    let trigger: ScanTrigger = Arc::new((Mutex::new(false), Condvar::new()));
 
-    {
-        let st = Arc::clone(&st);
-        let trig = Arc::clone(&trigger);
-        let subnet = cfg.subnet.clone();
-        let data_path = cfg.data.clone();
-        let interval = cfg.interval;
-        thread::spawn(move || loop {
-            run_scan(&st, &subnet, &data_path);
-            let (lock, cvar) = &*trig;
-            let guard = lock.lock().unwrap();
-            let _ = cvar.wait_timeout(guard, Duration::from_secs(interval)).unwrap();
-        });
-    }
+    spawn_scanner(Arc::clone(&st), Arc::clone(&trigger), &cfg);
 
     let addr = format!("0.0.0.0:{}", cfg.port);
     let listener = TcpListener::bind(&addr).expect("failed to bind listen address");

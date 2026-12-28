@@ -1,21 +1,13 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::common::*;
 
 // ---------------- Model ----------------
 #[derive(Clone)]
 pub(crate) struct Session {
-    ip: String,
-    start: i64,
-    end: i64, // 0 = still online
+    pub(crate) ip: String,
+    pub(crate) start: i64,
+    pub(crate) end: i64, // 0 = still online
 }
 
 impl Session {
@@ -33,17 +25,17 @@ impl Session {
 
 #[derive(Clone)]
 pub(crate) struct Device {
-    mac: String,
-    name: String,
-    ip: String,
-    online: bool,
-    is_self: bool,
-    first_seen: i64,
-    last_seen: i64,
-    current_start: i64,
-    last_offline: i64,
-    miss_count: u32,
-    history: Vec<Session>,
+    pub(crate) mac: String,
+    pub(crate) name: String,
+    pub(crate) ip: String,
+    pub(crate) online: bool,
+    pub(crate) is_self: bool,
+    pub(crate) first_seen: i64,
+    pub(crate) last_seen: i64,
+    pub(crate) current_start: i64,
+    pub(crate) last_offline: i64,
+    pub(crate) miss_count: u32,
+    pub(crate) history: Vec<Session>,
 }
 
 impl Device {
@@ -88,12 +80,12 @@ impl Device {
 }
 
 pub(crate) struct AppState {
-    devices: BTreeMap<String, Device>,
-    last_scan: i64,
-    scanning: bool,
-    scan_count: u64,
-    subnet: String,
-    interval: u64,
+    pub(crate) devices: BTreeMap<String, Device>,
+    pub(crate) last_scan: i64,
+    pub(crate) scanning: bool,
+    pub(crate) scan_count: u64,
+    pub(crate) subnet: String,
+    pub(crate) interval: u64,
 }
 
 impl AppState {
@@ -159,12 +151,12 @@ pub(crate) fn guess_vendor(mac: &str) -> String {
 
 
 pub(crate) struct Config {
-    port: u16,
-    subnet: String,
-    interval: u64,
-    data: String,
-    title: String,
-    fs_root: String,
+    pub(crate) port: u16,
+    pub(crate) subnet: String,
+    pub(crate) interval: u64,
+    pub(crate) data: String,
+    pub(crate) title: String,
+    pub(crate) fs_root: String,
 }
 
 pub(crate) fn state_path_global() -> &'static str {

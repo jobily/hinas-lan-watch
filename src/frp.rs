@@ -1,13 +1,9 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::net::{TcpStream};
+use std::path::{Path};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration};
 use crate::common::*;
 use crate::config::*;
 
@@ -249,14 +245,14 @@ pub(crate) fn domains_raw_to_csv(raw: &str) -> String {
 }
 
 pub(crate) struct ProxyInfo {
-    name: String,
-    ptype: String,
-    local_ip: String,
-    local_port: String,
-    remote_port: String,
-    domains: String,
-    subdomain: String,
-    has_plugin: bool,
+    pub(crate) name: String,
+    pub(crate) ptype: String,
+    pub(crate) local_ip: String,
+    pub(crate) local_port: String,
+    pub(crate) remote_port: String,
+    pub(crate) domains: String,
+    pub(crate) subdomain: String,
+    pub(crate) has_plugin: bool,
 }
 
 impl ProxyInfo {

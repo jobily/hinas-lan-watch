@@ -1,13 +1,9 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
+use std::net::{TcpStream};
+use std::sync::{Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use crate::common::*;
 use crate::config::*;
 
@@ -46,13 +42,13 @@ pub(crate) fn read_cpu_jiffies() -> Vec<(u64, u64)> {
 }
 
 pub(crate) struct RawProc {
-    pid: i32,
-    comm: String,
-    state: String,
-    jiffies: u64,
-    rss_pages: u64,
-    threads: u64,
-    cmdline: String,
+    pub(crate) pid: i32,
+    pub(crate) comm: String,
+    pub(crate) state: String,
+    pub(crate) jiffies: u64,
+    pub(crate) rss_pages: u64,
+    pub(crate) threads: u64,
+    pub(crate) cmdline: String,
 }
 
 pub(crate) fn snapshot_procs() -> Vec<RawProc> {
