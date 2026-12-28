@@ -125,6 +125,27 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
 .fs-new-box textarea{min-height:110px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
 .fs-new-box .fs-new-actions{display:flex;justify-content:flex-end;gap:8px}
 .fs-empty{padding:40px;text-align:center;color:var(--muted);font-size:13px}
+.fs-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.fs-action{background:var(--green);color:#fff;border:none;padding:6px 12px;border-radius:5px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.fs-action:hover{background:#15803d}
+.fs-dropdown{position:relative}
+.fs-dropdown-menu{display:none;position:absolute;top:calc(100% + 4px);left:0;min-width:136px;background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 24px rgba(15,23,42,.16);z-index:30;padding:4px 0}
+.fs-dropdown-menu.open{display:block}
+.fs-dropdown-menu div{padding:7px 14px;font-size:13px;cursor:pointer;white-space:nowrap;color:var(--ink)}
+.fs-dropdown-menu div:hover{background:#eff6ff;color:var(--blue)}
+.fs-dialog{background:#fff;border-radius:10px;width:min(92vw,520px);padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.fs-dialog h3{margin:0 0 12px;font-size:15px}
+.fs-dialog .fs-row{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.fs-dialog .fs-row input{flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+.fs-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.fs-picker{height:240px;overflow:auto;border:1px solid var(--line);border-radius:6px;background:#f8fafc;padding:6px}
+.fs-picker-item{padding:6px 8px;font-size:12px;cursor:pointer;border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fs-picker-item:hover{background:#eff6ff;color:var(--blue)}
+.fs-picker-item.active{background:#dcfce7;color:#166534;font-weight:600}
+.fs-kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13px}
+.fs-kv:last-child{border-bottom:none}
+.fs-kv b{color:var(--muted);font-weight:500;flex-shrink:0}
+.fs-kv span{text-align:right;word-break:break-all}
 @media(max-width:900px){.fs-layout{grid-template-columns:1fr}.fs-sidebar{max-height:180px}}
 </style>
 </head>
@@ -548,15 +569,36 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     <button class="secondary small" id="fs-view-btn" onclick="fsToggleView()">图标视图</button>
   </div>
   <div class="fs-bar">
+    <div class="fs-actions">
+      <button class="fs-action" onclick="fsUploadPick()">上传</button>
+      <div class="fs-dropdown">
+        <button class="fs-action" onclick="fsToggleMenu(event,'fs-new-menu')">+ 新建 ▾</button>
+        <div class="fs-dropdown-menu" id="fs-new-menu">
+          <div onclick="fsNewFile()">新建文件</div>
+          <div onclick="fsNewDir()">新建文件夹</div>
+        </div>
+      </div>
+      <button class="fs-action" onclick="fsDownloadAction()">下载</button>
+      <button class="fs-action" onclick="fsRenameAction()">重命名</button>
+      <div class="fs-dropdown">
+        <button class="fs-action" onclick="fsToggleMenu(event,'fs-more-menu')">更多 ▾</button>
+        <div class="fs-dropdown-menu" id="fs-more-menu">
+          <div onclick="fsCopyAction()">复制到</div>
+          <div onclick="fsMoveAction()">移动到</div>
+          <div onclick="fsInfoAction()">文件信息</div>
+        </div>
+      </div>
+    </div>
+    <input type="file" id="fs-upload-input" multiple style="display:none" onchange="fsUploadFiles(this.files);this.value=''">
+    <span style="flex:1"></span>
     <input type="text" id="fs-filter" style="width:180px" placeholder="过滤当前目录..." oninput="fsFilter()">
     <input type="text" id="fs-query" style="width:180px" placeholder="递归搜索文件名..." onkeydown="if(event.key==='Enter')fsSearch()">
     <button class="small" onclick="fsSearch()">搜索</button>
     <button class="secondary small" onclick="fsClearSearch()">退出搜索</button>
-    <span style="flex:1"></span>
-    <button class="small" onclick="fsNewFile()">新建文本文件</button>
+  </div>
+  <div class="fs-bar">
     <button class="secondary small" onclick="fsSelectAll(true)">全选</button>
     <button class="secondary small" onclick="fsSelectAll(false)">取消选择</button>
-    <button class="small" onclick="fsZipSelected()">下载选中 (ZIP)</button>
     <button class="secondary small" onclick="fsZipCurrent()">打包当前目录</button>
   </div>
   <div class="fs-layout">
@@ -603,7 +645,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
 </div>
 <div id="fs-new-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseNew()">
   <div class="fs-new-box">
-    <h3>新建文本文件</h3>
+    <h3 id="fs-new-title">新建文件</h3>
     <div class="muted" style="font-size:12px;margin-bottom:8px">当前目录：<span id="fs-new-dir"></span></div>
     <input type="text" id="fs-new-name" placeholder="文件名，如 note.txt / config.yaml" onkeydown="if(event.key==='Enter')fsCreateFile()">
     <textarea id="fs-new-text" placeholder="初始内容（可选）" spellcheck="false"></textarea>
@@ -611,6 +653,40 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
       <button class="secondary small" onclick="fsCloseNew()">取消</button>
       <button class="small" onclick="fsCreateFile()">创建</button>
     </div>
+  </div>
+</div>
+<div id="fs-rename-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseDialog('fs-rename-modal')">
+  <div class="fs-dialog">
+    <h3>重命名</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:8px" id="fs-ren-path"></div>
+    <div class="fs-row"><input type="text" id="fs-ren-name" onkeydown="if(event.key==='Enter')fsSubmitRename()"></div>
+    <div class="fs-dialog-actions">
+      <button class="secondary small" onclick="fsCloseDialog('fs-rename-modal')">取消</button>
+      <button class="small" onclick="fsSubmitRename()">确定</button>
+    </div>
+  </div>
+</div>
+<div id="fs-target-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseDialog('fs-target-modal')">
+  <div class="fs-dialog">
+    <h3 id="fs-target-title">复制到</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:8px" id="fs-target-count"></div>
+    <div class="fs-row">
+      <input type="text" id="fs-target-path" placeholder="目标目录绝对路径" onkeydown="if(event.key==='Enter')fsRefreshTargetTree()">
+      <button class="secondary small" onclick="fsRefreshTargetTree()">前往</button>
+      <button class="secondary small" onclick="fsTargetNewDir()">新建文件夹</button>
+    </div>
+    <div class="fs-picker" id="fs-target-tree"></div>
+    <div class="fs-dialog-actions">
+      <button class="secondary small" onclick="fsCloseDialog('fs-target-modal')">取消</button>
+      <button class="small" onclick="fsSubmitTarget()">确定</button>
+    </div>
+  </div>
+</div>
+<div id="fs-info-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseDialog('fs-info-modal')">
+  <div class="fs-dialog">
+    <h3 id="fs-info-title">文件信息</h3>
+    <div id="fs-info-body"></div>
+    <div class="fs-dialog-actions"><button class="small" onclick="fsCloseDialog('fs-info-modal')">关闭</button></div>
   </div>
 </div>
 <div id="toast" class="toast"></div>
@@ -1284,7 +1360,7 @@ sysLoad();
 setInterval(()=>{if(curTab==='sys'&&!document.hidden&&document.getElementById('sys-auto').checked)sysLoad()},5000);
 </script>
 <script>
-const fsState={roots:[],root:'',path:'',entries:[],selected:new Set(),view:'list',order:'asc',previewPath:'',previewList:[],searchMode:false,searchResults:[],loading:false,editorPath:'',editorOrig:'',editorDirty:false};
+const fsState={roots:[],root:'',path:'',entries:[],selected:new Set(),view:'list',order:'asc',previewPath:'',previewList:[],searchMode:false,searchResults:[],loading:false,editorPath:'',editorOrig:'',editorDirty:false,newKind:'file',targetMode:'copy',targetPath:'',renamePath:''};
 const fsKindLabel={dir:'DIR',image:'IMG',video:'VID',audio:'AUD',text:'TXT',pdf:'PDF',archive:'ZIP',file:'FILE'};
 function fsFmtSize(n){if(n<1024)return n+' B';const u=['KB','MB','GB','TB'];let v=n/1024,k=0;while(v>=1024&&k<3){v/=1024;k++}return v.toFixed(1)+' '+u[k]}
 function fsFmtTime(ts){if(!ts)return '-';const d=new Date(ts*1000),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`}
@@ -1349,7 +1425,7 @@ function fsRender(){
   }else{
     let dirs=0,files=0,sz=0;
     for(const e of fsState.entries){if(e.dir)dirs++;else{files++;sz+=e.size}}
-    status.innerHTML=`<span>${dirs} 个文件夹 · ${files} 个文件 · 合计 ${fsFmtSize(sz)}</span><span>已选 ${fsState.selected.size} 项 · 支持文本文件新建/编辑</span>`;
+    status.innerHTML=`<span>${dirs} 个文件夹 · ${files} 个文件 · 合计 ${fsFmtSize(sz)}</span><span>已选 ${fsState.selected.size} 项 · 支持上传/新建/复制/移动/编辑</span>`;
   }
   const canEdit=e=>!e.dir&&e.kind==='text'&&e.size<=2097152;
   if(!items.length){box.innerHTML='<div class="fs-empty">没有匹配的文件或目录</div>';return}
@@ -1364,15 +1440,15 @@ function fsRender(){
       </div>`
     }).join('')+'</div>';
   }else{
-    box.innerHTML='<div class="table-wrap"><table class="fs-table"><thead><tr><th style="width:32px"></th><th>名称</th><th style="width:110px">大小</th><th style="width:140px">修改时间</th><th style="width:70px">类型</th><th style="width:70px">权限</th><th style="width:130px"></th></tr></thead><tbody>'+
+    box.innerHTML='<div class="table-wrap"><table class="fs-table"><thead><tr><th style="width:32px"><input type="checkbox" '+(fsState.selected.size>=items.length&&items.length>0?'checked':'')+' onchange="fsSelectAll(this.checked)"></th><th>文件名</th><th style="width:80px">权限</th><th style="width:140px">修改时间</th><th style="width:110px">大小</th><th style="width:70px">类型</th><th style="width:130px"></th></tr></thead><tbody>'+
     items.map((e,idx)=>{
       const sel=fsState.selected.has(e.path)?' sel':'';
       return `<tr class="${sel}"><td><input type="checkbox" ${sel?'checked':''} onchange="fsToggleSelIdx(${idx},this.checked)"></td>
       <td><div class="fs-name" onclick="fsOpenIdx(${idx})" title="${esc(e.path)}"><span class="fs-badge ${e.kind}">${fsKindLabel[e.kind]||'FILE'}</span><span>${esc(e.name)}</span></div></td>
-      <td class="muted">${e.dir?'—':fsFmtSize(e.size)}</td>
-      <td class="muted">${fsFmtTime(e.mtime)}</td>
-      <td class="muted">${esc(e.kind)}</td>
       <td class="muted">${esc(e.perm)}</td>
+      <td class="muted">${fsFmtTime(e.mtime)}</td>
+      <td class="muted">${e.dir?'—':fsFmtSize(e.size)}</td>
+      <td class="muted">${esc(e.kind)}</td>
       <td>${e.dir?'':(canEdit(e)?`<button class="small" onclick="fsEdit('${esc(e.path).replace(/'/g,"\\'")}')">编辑</button> `:'')+`<button class="secondary small" onclick="fsDownloadIdx(${idx})">下载</button>`}</td></tr>`
     }).join('')+'</tbody></table></div>';
   }
@@ -1471,22 +1547,171 @@ async function fsSaveEditor(){
     if(fsState.path)fsLoad(fsState.path,true);
   }catch(e){toast('保存失败：'+e.message)}
 }
-function fsNewFile(){
+function fsCloseMenus(){document.querySelectorAll('.fs-dropdown-menu').forEach(m=>m.classList.remove('open'))}
+function fsToggleMenu(ev,id){
+  ev.stopPropagation();
+  const el=document.getElementById(id);
+  const was=el.classList.contains('open');
+  fsCloseMenus();
+  if(!was)el.classList.add('open');
+}
+document.addEventListener('click',()=>fsCloseMenus());
+function fsUploadPick(){
+  fsCloseMenus();
+  if(!fsState.path){toast('请先进入目录');return}
+  document.getElementById('fs-upload-input').click();
+}
+async function fsUploadFiles(files){
+  const list=Array.from(files||[]);if(!list.length)return;
+  let ok=0;
+  for(let i=0;i<list.length;i++){
+    const f=list[i];
+    toast(`上传 ${i+1}/${list.length}：${f.name}`);
+    let overwrite=false;
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        const u=new URLSearchParams({dir:fsState.path,name:f.name,overwrite:overwrite?'1':'0'});
+        const r=await fetch('/api/fs/upload?'+u.toString(),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
+        const d=await r.json();
+        if(d.ok){ok++;break}
+        if(!overwrite&&/已存在/.test(d.error||'')){
+          if(!confirm(`文件「${f.name}」已存在，是否覆盖？`))break;
+          overwrite=true;continue;
+        }
+        throw new Error(d.error||'上传失败');
+      }catch(e){toast('上传失败：'+f.name+' · '+e.message);return}
+    }
+  }
+  if(ok){toast(`已上传 ${ok} 个文件`);if(fsState.path)fsLoad(fsState.path,true)}
+}
+function fsOpenNew(kind){
+  fsCloseMenus();
+  fsState.newKind=kind;
+  document.getElementById('fs-new-title').textContent=kind==='dir'?'新建文件夹':'新建文件';
   document.getElementById('fs-new-dir').textContent=fsState.path||'/';
   document.getElementById('fs-new-name').value='';
+  document.getElementById('fs-new-name').placeholder=kind==='dir'?'文件夹名称':'文件名，如 note.txt / config.yaml';
   document.getElementById('fs-new-text').value='';
+  document.getElementById('fs-new-text').style.display=kind==='dir'?'none':'';
   document.getElementById('fs-new-modal').style.display='flex';
   setTimeout(()=>document.getElementById('fs-new-name').focus(),50);
 }
+function fsNewFile(){fsOpenNew('file')}
+function fsNewDir(){fsOpenNew('dir')}
 function fsCloseNew(){document.getElementById('fs-new-modal').style.display='none'}
 async function fsCreateFile(){
   const name=(document.getElementById('fs-new-name').value||'').trim();
-  if(!name){toast('请输入文件名');return}
+  if(!name){toast(fsState.newKind==='dir'?'请输入文件夹名称':'请输入文件名');return}
   try{
-    const d=await fsJson('/api/fs/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir:fsState.path,name:name,text:document.getElementById('fs-new-text').value})});
-    fsCloseNew();toast('已创建 '+d.path.split('/').pop());
+    const body={dir:fsState.path,name:name,type:fsState.newKind};
+    if(fsState.newKind==='file')body.text=document.getElementById('fs-new-text').value;
+    const d=await fsJson('/api/fs/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    fsCloseNew();toast('已创建 '+d.name);
     if(fsState.path)fsLoad(fsState.path,true);
   }catch(e){toast('新建失败：'+e.message)}
+}
+function fsDownloadAction(){
+  fsCloseMenus();
+  const sel=[...fsState.selected];
+  if(!sel.length){toast('请先勾选要下载的文件或文件夹');return}
+  if(sel.length===1){
+    const e=fsVisible().find(x=>x.path===sel[0]);
+    if(e&&!e.dir){fsDownloadRaw(sel[0],true);return}
+  }
+  fsZipSelected();
+}
+function fsCloseDialog(id){document.getElementById(id).style.display='none'}
+function fsRenameAction(){
+  fsCloseMenus();
+  const sel=[...fsState.selected];
+  if(sel.length!==1){toast('请勾选 1 个文件或文件夹进行重命名');return}
+  const p=sel[0];fsState.renamePath=p;
+  document.getElementById('fs-ren-path').textContent=p;
+  document.getElementById('fs-ren-name').value=p.split('/').pop();
+  document.getElementById('fs-rename-modal').style.display='flex';
+  setTimeout(()=>{const el=document.getElementById('fs-ren-name');el.focus();el.select()},50);
+}
+async function fsSubmitRename(){
+  const name=(document.getElementById('fs-ren-name').value||'').trim();
+  if(!name){toast('请输入新名称');return}
+  try{
+    const d=await fsJson('/api/fs/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:fsState.renamePath,name:name})});
+    fsCloseDialog('fs-rename-modal');toast('已重命名为 '+d.name);
+    if(fsState.path)fsLoad(fsState.path,true);
+  }catch(e){toast('重命名失败：'+e.message)}
+}
+function fsOpenTarget(mode){
+  fsCloseMenus();
+  const sel=[...fsState.selected];
+  if(!sel.length){toast('请先勾选要'+(mode==='copy'?'复制':'移动')+'的项目');return}
+  fsState.targetMode=mode;fsState.targetPath=fsState.path;
+  document.getElementById('fs-target-title').textContent=mode==='copy'?'复制到':'移动到';
+  document.getElementById('fs-target-count').textContent=`已选 ${sel.length} 项 · 选择目标目录后点击确定`;
+  document.getElementById('fs-target-path').value=fsState.path;
+  document.getElementById('fs-target-modal').style.display='flex';
+  fsRefreshTargetTree();
+}
+function fsCopyAction(){fsOpenTarget('copy')}
+function fsMoveAction(){fsOpenTarget('move')}
+async function fsRefreshTargetTree(){
+  const p=(document.getElementById('fs-target-path').value||'').trim();
+  if(!p){toast('请输入目标目录');return}
+  const box=document.getElementById('fs-target-tree');
+  box.innerHTML='<div class="muted" style="padding:8px">加载目录...</div>';
+  try{
+    const d=await fsJson('/api/fs/list?'+new URLSearchParams({path:p,folders:'top'}).toString());
+    fsState.targetPath=d.path;
+    document.getElementById('fs-target-path').value=d.path;
+    const dirs=(d.entries||[]).filter(e=>e.dir);
+    const parent=d.parent&&d.parent!==d.path?d.parent:'';
+    let html='';
+    if(parent)html+=`<div class="fs-picker-item" onclick="fsTargetGo('${esc(parent).replace(/'/g,"\\'")}')">上一级：${esc(parent)}</div>`;
+    html+=`<div class="fs-picker-item active" onclick="fsTargetGo('${esc(d.path).replace(/'/g,"\\'")}')">当前：${esc(d.path)}</div>`;
+    html+=dirs.map(e=>`<div class="fs-picker-item" style="padding-left:22px" onclick="fsTargetGo('${esc(e.path).replace(/'/g,"\\'")}')">[目录] ${esc(e.name)}</div>`).join('');
+    box.innerHTML=html;
+  }catch(e){box.innerHTML=`<div class="muted" style="padding:8px">${esc(e.message)}</div>`}
+}
+function fsTargetGo(p){document.getElementById('fs-target-path').value=p;fsRefreshTargetTree()}
+async function fsTargetNewDir(){
+  const name=prompt('在目标目录下新建文件夹：');
+  if(!name)return;
+  try{
+    const d=await fsJson('/api/fs/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir:fsState.targetPath,name:name.trim(),type:'dir'})});
+    toast('已新建文件夹 '+d.name);
+    fsRefreshTargetTree();
+  }catch(e){toast('新建文件夹失败：'+e.message)}
+}
+async function fsSubmitTarget(){
+  const dest=(document.getElementById('fs-target-path').value||'').trim();
+  const paths=[...fsState.selected];
+  const mode=fsState.targetMode;
+  try{
+    const d=await fsJson('/api/fs/'+(mode==='copy'?'copy':'move'),{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({paths:paths,dest:dest})
+    });
+    fsCloseDialog('fs-target-modal');
+    toast((mode==='copy'?'已复制 ':'已移动 ')+d[mode==='copy'?'copied':'moved']+' 项到 '+dest.split('/').pop());
+    if(fsState.path)fsLoad(fsState.path,true);
+  }catch(e){toast((mode==='copy'?'复制':'移动')+'失败：'+e.message)}
+}
+async function fsInfoAction(){
+  fsCloseMenus();
+  const sel=[...fsState.selected];
+  if(sel.length!==1){toast('请勾选 1 项查看文件信息');return}
+  try{
+    const d=await fsJson('/api/fs/info?path='+encodeURIComponent(sel[0]));
+    document.getElementById('fs-info-title').textContent='文件信息 · '+d.name;
+    const rows=[
+      ['名称',d.name],['路径',d.path],['父目录',d.parent],
+      ['类型',d.dir?'文件夹':d.kind],['大小',d.dir?(d.children+' 个子项'):(d.humanSize+' ('+d.size+' B)')],
+      ['权限',d.perm],['UID / GID',d.uid+' / '+d.gid],['Inode / 链接',d.ino+' / '+d.nlink],
+      ['修改时间',fsFmtTime(d.mtime)],['访问时间',fsFmtTime(d.atime)],['创建时间',fsFmtTime(d.ctime)],
+      ['可在线编辑',d.editable?'是':'否']
+    ];
+    document.getElementById('fs-info-body').innerHTML=rows.map(([k,v])=>`<div class="fs-kv"><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join('');
+    document.getElementById('fs-info-modal').style.display='flex';
+  }catch(e){toast('获取文件信息失败：'+e.message)}
 }
 async function fsTreeRender(){
   const el=document.getElementById('fs-tree');el.innerHTML='<div class="muted" style="padding:6px;font-size:12px">目录树加载中...</div>';
@@ -1511,6 +1736,12 @@ document.addEventListener('keydown',e=>{
   if(document.getElementById('fs-new-modal').style.display==='flex'){
     if(e.key==='Escape')fsCloseNew();
     return;
+  }
+  for(const id of ['fs-rename-modal','fs-target-modal','fs-info-modal']){
+    if(document.getElementById(id).style.display==='flex'){
+      if(e.key==='Escape')fsCloseDialog(id);
+      return;
+    }
   }
   if(document.getElementById('fs-preview').style.display==='flex'){
     if(e.key==='Escape')fsClosePreview();

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -317,14 +317,20 @@ pub(crate) fn fs_resolve_existing(input: &str, cfg: &Config) -> Result<PathBuf, 
     Ok(canon)
 }
 
+pub(crate) fn fs_valid_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name == "." || name == ".." { return Err("名称不合法".to_string()); }
+    if name.contains('/') || name.contains('\\') || name.contains('\0') {
+        return Err("名称不能包含路径分隔符".to_string());
+    }
+    if name.starts_with('.') { return Err("不允许以点开头的隐藏名称".to_string()); }
+    if name.len() > 255 { return Err("名称过长（最多 255 字节）".to_string()); }
+    Ok(())
+}
+
 pub(crate) fn fs_resolve_new(dir_s: &str, name: &str, cfg: &Config) -> Result<PathBuf, String> {
     let dir = fs_resolve(dir_s, cfg)?;
     if !dir.is_dir() { return Err("目标目录不存在".to_string()); }
-    if name.is_empty() || name == "." || name == ".."
-        || name.contains('/') || name.contains('\\') || name.contains('\0') {
-        return Err("文件名不合法".to_string());
-    }
-    if name.starts_with('.') { return Err("不允许创建隐藏文件".to_string()); }
+    fs_valid_name(name)?;
     if !fs_editable(name) { return Err("仅支持新建文本文件（txt/md/json/conf 等）".to_string()); }
     let target = dir.join(name);
     if fs::symlink_metadata(&target).is_ok() { return Err("文件已存在".to_string()); }
@@ -404,6 +410,232 @@ pub(crate) fn fs_create_text(dir_s: &str, name: &str, text: &str, cfg: &Config) 
     if fs::symlink_metadata(&p).is_ok() { return j_err("文件已存在"); }
     if let Err(e) = fs_atomic_write(&p, text, None) { return j_err(&e); }
     format!("{{\"ok\":true,\"path\":{},\"size\":{}}}", jstr(&p.to_string_lossy()), text.len())
+}
+
+pub(crate) const FS_MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Streams a raw binary upload body to a temp file in the target directory,
+/// then atomically moves it into place (with a hidden backup when overwriting).
+pub(crate) fn fs_handle_upload(
+    stream: &mut TcpStream,
+    query: &str,
+    content_length: u64,
+    reader: &mut BufReader<TcpStream>,
+    cfg: &Config,
+) {
+    let res = (|| -> Result<String, String> {
+        let dir = fs_resolve(&fs_query_get(query, "dir"), cfg)?;
+        if !dir.is_dir() { return Err("目标目录不存在".to_string()); }
+        let name = fs_query_get(query, "name");
+        fs_valid_name(&name)?;
+        if content_length > FS_MAX_UPLOAD_BYTES { return Err("文件超过 512MB 上传上限".to_string()); }
+        let overwrite = fs_query_get(query, "overwrite") == "1";
+        let target = dir.join(&name);
+        let exists = fs::symlink_metadata(&target).is_ok();
+        if exists && !overwrite { return Err("文件已存在，请确认是否覆盖".to_string()); }
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let tmp = dir.join(format!(".~upload_{}_{}.tmp", std::process::id(), uniq));
+        let write_res = (|| -> Result<(), String> {
+            let mut f = fs::OpenOptions::new().write(true).create_new(true)
+                .open(&tmp).map_err(|e| format!("无法创建临时文件：{}", e))?;
+            let mut rem = content_length;
+            let mut buf = [0u8; 65536];
+            while rem > 0 {
+                let take = rem.min(buf.len() as u64) as usize;
+                match reader.read(&mut buf[..take]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        f.write_all(&buf[..n]).map_err(|e| format!("写入失败：{}", e))?;
+                        rem -= n as u64;
+                    }
+                    Err(e) => return Err(format!("读取上传数据失败：{}", e)),
+                }
+            }
+            if rem > 0 { return Err("上传数据不完整".to_string()); }
+            f.sync_all().map_err(|e| format!("刷盘失败：{}", e))?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if exists {
+            let bak = dir.join(format!(".~{}.bak", name));
+            if fs::copy(&target, &bak).is_err() {
+                let _ = fs::remove_file(&tmp);
+                return Err("创建覆盖备份失败".to_string());
+            }
+        }
+        if fs::rename(&tmp, &target).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return Err("保存上传文件失败".to_string());
+        }
+        Ok(format!("{{\"ok\":true,\"path\":{},\"name\":{},\"size\":{}}}",
+            jstr(&target.to_string_lossy()), jstr(&name), content_length))
+    })();
+    match res {
+        Ok(json) => api_json(stream, "200 OK", &json),
+        Err(e) => api_json(stream, "400 Bad Request", &j_err(&e)),
+    }
+}
+
+pub(crate) fn fs_create_dir(dir_s: &str, name: &str, cfg: &Config) -> String {
+    let res = (|| -> Result<String, String> {
+        let dir = fs_resolve(dir_s, cfg)?;
+        if !dir.is_dir() { return Err("目标目录不存在".to_string()); }
+        fs_valid_name(name)?;
+        let target = dir.join(name);
+        if fs::symlink_metadata(&target).is_ok() { return Err("名称已存在".to_string()); }
+        fs::create_dir(&target).map_err(|e| format!("创建文件夹失败：{}", e))?;
+        Ok(format!("{{\"ok\":true,\"path\":{},\"name\":{}}}",
+            jstr(&target.to_string_lossy()), jstr(name)))
+    })();
+    match res { Ok(j) => j, Err(e) => j_err(&e) }
+}
+
+pub(crate) fn fs_rename_item(path_s: &str, name: &str, cfg: &Config) -> String {
+    let res = (|| -> Result<String, String> {
+        let p = fs_resolve_existing(path_s, cfg)?;
+        fs_valid_name(name)?;
+        let parent = p.parent().ok_or_else(|| "无效路径".to_string())?;
+        let target = parent.join(name);
+        if target != p {
+            if fs::symlink_metadata(&target).is_ok() { return Err("目标名称已存在".to_string()); }
+            fs::rename(&p, &target).map_err(|e| format!("重命名失败：{}", e))?;
+        }
+        Ok(format!("{{\"ok\":true,\"path\":{},\"name\":{}}}",
+            jstr(&target.to_string_lossy()), jstr(name)))
+    })();
+    match res { Ok(j) => j, Err(e) => j_err(&e) }
+}
+
+fn fs_resolve_dest(dest_s: &str, cfg: &Config) -> Result<PathBuf, String> {
+    let d = fs_resolve_existing(dest_s, cfg)?;
+    if !d.is_dir() { return Err("目标必须是目录".to_string()); }
+    Ok(d)
+}
+
+fn fs_check_pair(src: &Path, dest: &Path) -> Result<PathBuf, String> {
+    let name = src.file_name().map(|s| s.to_string_lossy().to_string())
+        .ok_or_else(|| "无效源路径".to_string())?;
+    fs_valid_name(&name)?;
+    let target = dest.join(&name);
+    if src == target { return Err("源与目标相同".to_string()); }
+    if src.is_dir() && (target.starts_with(src) || src == dest) {
+        return Err("不能将目录放入自身或其子目录".to_string());
+    }
+    Ok(target)
+}
+
+fn fs_copy_tree(src: &Path, dst: &Path, count: &mut usize, total: &mut u64) -> Result<(), String> {
+    if *count > 2000 { return Err("复制条目超过上限 (2000)".to_string()); }
+    let md = fs::symlink_metadata(src).map_err(|_| "无法读取源".to_string())?;
+    if md.file_type().is_symlink() { return Err("不允许复制符号链接".to_string()); }
+    if md.is_dir() {
+        fs::create_dir_all(dst).map_err(|_| "创建目标目录失败".to_string())?;
+        let rd = fs::read_dir(src).map_err(|_| "无法读取源目录".to_string())?;
+        for e in rd.flatten() {
+            let nm = e.file_name().to_string_lossy().to_string();
+            if nm.starts_with('.') { continue; }
+            if e.file_type().map(|t| t.is_symlink()).unwrap_or(true) { continue; }
+            fs_copy_tree(&e.path(), &dst.join(&nm), count, total)?;
+        }
+    } else {
+        *total = total.saturating_add(md.len());
+        if *total > FS_MAX_ZIP_BYTES { return Err("复制总大小超过上限 (2GB)".to_string()); }
+        if fs::copy(src, dst).is_err() { return Err("复制文件失败".to_string()); }
+        *count += 1;
+    }
+    Ok(())
+}
+
+fn fs_remove_tree(p: &Path) -> Result<(), String> {
+    let md = fs::symlink_metadata(p).map_err(|_| "无法读取源".to_string())?;
+    if md.file_type().is_symlink() { return fs::remove_file(p).map_err(|e| e.to_string()); }
+    if md.is_dir() {
+        let rd = fs::read_dir(p).map_err(|_| "无法读取源目录".to_string())?;
+        for e in rd.flatten() { fs_remove_tree(&e.path())?; }
+        fs::remove_dir(p).map_err(|e| e.to_string())
+    } else {
+        fs::remove_file(p).map_err(|e| e.to_string())
+    }
+}
+
+pub(crate) fn fs_copy_items(paths: &[String], dest_s: &str, overwrite: bool, cfg: &Config) -> String {
+    let res = (|| -> Result<String, String> {
+        let dest = fs_resolve_dest(dest_s, cfg)?;
+        if paths.is_empty() { return Err("请先选择要复制的项目".to_string()); }
+        let mut count = 0usize;
+        let mut total = 0u64;
+        for s in paths {
+            let src = fs_resolve_existing(s, cfg)?;
+            let target = fs_check_pair(&src, &dest)?;
+            if fs::symlink_metadata(&target).is_ok() {
+                if overwrite && !target.is_dir() {
+                    let parent = target.parent().ok_or_else(|| "无效路径".to_string())?;
+                    let nm = target.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                    let bak = parent.join(format!(".~{}.bak", nm));
+                    if fs::copy(&target, &bak).is_err() { return Err("创建覆盖备份失败".to_string()); }
+                    if fs::remove_file(&target).is_err() { return Err("移除旧文件失败".to_string()); }
+                } else {
+                    let nm = target.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                    return Err(format!("目标已存在：{}", nm));
+                }
+            }
+            fs_copy_tree(&src, &target, &mut count, &mut total)?;
+        }
+        Ok(format!("{{\"ok\":true,\"copied\":{},\"bytes\":{}}}", paths.len(), total))
+    })();
+    match res { Ok(j) => j, Err(e) => j_err(&e) }
+}
+
+pub(crate) fn fs_move_items(paths: &[String], dest_s: &str, cfg: &Config) -> String {
+    let res = (|| -> Result<String, String> {
+        let dest = fs_resolve_dest(dest_s, cfg)?;
+        if paths.is_empty() { return Err("请先选择要移动的项目".to_string()); }
+        let mut count = 0usize;
+        let mut total = 0u64;
+        for s in paths {
+            let src = fs_resolve_existing(s, cfg)?;
+            let target = fs_check_pair(&src, &dest)?;
+            if fs::symlink_metadata(&target).is_ok() {
+                let nm = target.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                return Err(format!("目标已存在：{}", nm));
+            }
+            if fs::rename(&src, &target).is_err() {
+                fs_copy_tree(&src, &target, &mut count, &mut total)?;
+                fs_remove_tree(&src)?;
+            }
+        }
+        Ok(format!("{{\"ok\":true,\"moved\":{}}}", paths.len()))
+    })();
+    match res { Ok(j) => j, Err(e) => j_err(&e) }
+}
+
+pub(crate) fn fs_info_json(path_s: &str, cfg: &Config) -> String {
+    let p = match fs_resolve_existing(path_s, cfg) {
+        Ok(p) => p,
+        Err(e) => return j_err(&e),
+    };
+    let md = match fs::symlink_metadata(&p) {
+        Ok(m) => m,
+        Err(_) => return j_err("无法读取文件信息"),
+    };
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let parent = p.parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    let is_dir = md.is_dir();
+    let kind = fs_kind(&name, is_dir);
+    let perm = format!("{:04o}", md.mode() & 0o7777);
+    let children = if is_dir { fs::read_dir(&p).map(|r| r.count()).unwrap_or(0) } else { 0 };
+    format!(
+        "{{\"ok\":true,\"name\":{},\"path\":{},\"parent\":{},\"dir\":{},\"kind\":{},\"size\":{},\"perm\":{},\"uid\":{},\"gid\":{},\"ino\":{},\"nlink\":{},\"mtime\":{},\"atime\":{},\"ctime\":{},\"editable\":{},\"children\":{},\"humanSize\":{}}}",
+        jstr(&name), jstr(&p.to_string_lossy()), jstr(&parent), is_dir, jstr(kind),
+        if is_dir { 0 } else { md.len() }, jstr(&perm), md.uid(), md.gid(), md.ino(), md.nlink(),
+        md.mtime(), md.atime(), md.ctime(),
+        !is_dir && fs_editable(&name) && md.len() <= FS_MAX_EDIT_BYTES,
+        children, jstr(&fs_human_size(md.len()))
+    )
 }
 
 pub(crate) fn fs_stream_header(stream: &mut TcpStream, status: &str, ctype: &str, len: u64, extra: &str) {
@@ -667,10 +899,18 @@ pub(crate) fn handle_fs_api(
     path: &str,
     query: &str,
     body: &str,
+    content_length: u64,
+    reader: &mut BufReader<TcpStream>,
     cfg: &Config,
     headers: &HashMap<String, String>,
 ) {
     match (method, path) {
+        ("POST", "/api/fs/upload") => {
+            fs_handle_upload(stream, query, content_length, reader, cfg);
+        }
+        ("GET", "/api/fs/info") => {
+            api_json(stream, "200 OK", &fs_info_json(&fs_query_get(query, "path"), cfg));
+        }
         ("GET", "/api/fs/roots") => {
             api_json(stream, "200 OK", &fs_roots_json(cfg));
         }
@@ -737,8 +977,38 @@ pub(crate) fn handle_fs_api(
             };
             let dir = v.get("dir").and_then(|x| x.as_str()).unwrap_or("");
             let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
-            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("");
-            api_json(stream, "200 OK", &fs_create_text(dir, name, text, cfg));
+            let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("file");
+            if kind == "dir" {
+                api_json(stream, "200 OK", &fs_create_dir(dir, name, cfg));
+            } else {
+                let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("");
+                api_json(stream, "200 OK", &fs_create_text(dir, name, text, cfg));
+            }
+        }
+        ("POST", "/api/fs/rename") => {
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("invalid json")); return; }
+            };
+            let p = v.get("path").and_then(|x| x.as_str()).unwrap_or("");
+            let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            api_json(stream, "200 OK", &fs_rename_item(p, name, cfg));
+        }
+        ("POST", "/api/fs/copy") | ("POST", "/api/fs/move") => {
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("invalid json")); return; }
+            };
+            let dest = v.get("dest").and_then(|x| x.as_str()).unwrap_or("");
+            let paths: Vec<String> = v.get("paths").and_then(|x| x.as_arr())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            if path == "/api/fs/copy" {
+                let overwrite = v.get("overwrite").and_then(|x| x.as_bool()).unwrap_or(false);
+                api_json(stream, "200 OK", &fs_copy_items(&paths, dest, overwrite, cfg));
+            } else {
+                api_json(stream, "200 OK", &fs_move_items(&paths, dest, cfg));
+            }
         }
         ("POST", "/api/fs/zip") => {
             let v = match parse_json(body) {

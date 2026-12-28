@@ -15,18 +15,22 @@ use crate::sysmon::handle_sys_api;
 use crate::web_ui::INDEX_HTML;
 use crate::wireguard::handle_wg_api;
 
-const MAX_BODY_BYTES: usize = 1024 * 1024;
+const MAX_BODY_BYTES: u64 = 1024 * 1024;
 const READ_TIMEOUT_SECS: u64 = 15;
+const UPLOAD_TIMEOUT_SECS: u64 = 120;
 
 struct HttpRequest {
     method: String,
     path: String,
     query: String,
     headers: HashMap<String, String>,
+    content_length: u64,
     body: String,
 }
 
-fn parse_request(stream: &TcpStream) -> Option<HttpRequest> {
+/// Parses request line and headers, returning the reader positioned at the body start.
+/// Binary upload bodies are left unread so the caller can stream them to disk.
+fn parse_request(stream: &TcpStream) -> Option<(HttpRequest, BufReader<TcpStream>)> {
     let cloned = stream.try_clone().ok()?;
     let mut reader = BufReader::new(cloned);
     let mut req_line = String::new();
@@ -39,7 +43,7 @@ fn parse_request(stream: &TcpStream) -> Option<HttpRequest> {
         None => (target.to_string(), String::new()),
     };
 
-    let mut content_length = 0usize;
+    let mut content_length = 0u64;
     let mut headers = HashMap::new();
     loop {
         let mut line = String::new();
@@ -49,20 +53,27 @@ fn parse_request(stream: &TcpStream) -> Option<HttpRequest> {
         if let Some((k, v)) = t.split_once(':') {
             let kl = k.trim().to_lowercase();
             if kl == "content-length" {
-                content_length = v.trim().parse().unwrap_or(0).min(MAX_BODY_BYTES);
+                content_length = v.trim().parse().unwrap_or(0);
             }
             headers.insert(kl, v.trim().to_string());
         }
     }
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 && reader.read_exact(&mut body).is_err() { return None; }
-    Some(HttpRequest {
+    let is_stream_upload = parts[0] == "POST" && path == "/api/fs/upload";
+    let mut body = String::new();
+    if !is_stream_upload && content_length > 0 {
+        if content_length > MAX_BODY_BYTES { return None; }
+        let mut buf = vec![0u8; content_length as usize];
+        if reader.read_exact(&mut buf).is_err() { return None; }
+        body = String::from_utf8_lossy(&buf).into_owned();
+    }
+    Some((HttpRequest {
         method: parts[0].to_string(),
         path,
         query,
         headers,
-        body: String::from_utf8_lossy(&body).into_owned(),
-    })
+        content_length,
+        body,
+    }, reader))
 }
 
 fn handle_devices_api(
@@ -130,7 +141,10 @@ pub(crate) fn handle_client(
     trigger: &Arc<(Mutex<bool>, Condvar)>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(READ_TIMEOUT_SECS)));
-    let req = match parse_request(&stream) { Some(r) => r, None => return };
+    let (req, mut reader) = match parse_request(&stream) { Some(v) => v, None => return };
+    if req.path == "/api/fs/upload" {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(UPLOAD_TIMEOUT_SECS)));
+    }
     let method = req.method.as_str();
     let path = req.path.as_str();
 
@@ -142,7 +156,7 @@ pub(crate) fn handle_client(
     } else if path.starts_with("/api/sys/") {
         handle_sys_api(&mut stream, method, path, &req.query);
     } else if path.starts_with("/api/fs/") {
-        handle_fs_api(&mut stream, method, path, &req.query, &req.body, cfg, &req.headers);
+        handle_fs_api(&mut stream, method, path, &req.query, &req.body, req.content_length, &mut reader, cfg, &req.headers);
     } else {
         match (method, path) {
             ("GET", "/") => {
