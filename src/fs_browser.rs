@@ -550,12 +550,14 @@ fn fs_copy_tree(src: &Path, dst: &Path, count: &mut usize, total: &mut u64) -> R
     Ok(())
 }
 
-fn fs_remove_tree(p: &Path) -> Result<(), String> {
+fn fs_remove_tree(p: &Path, count: &mut usize) -> Result<(), String> {
+    *count += 1;
+    if *count > 2000 { return Err("删除条目超过上限 (2000)".to_string()); }
     let md = fs::symlink_metadata(p).map_err(|_| "无法读取源".to_string())?;
     if md.file_type().is_symlink() { return fs::remove_file(p).map_err(|e| e.to_string()); }
     if md.is_dir() {
         let rd = fs::read_dir(p).map_err(|_| "无法读取源目录".to_string())?;
-        for e in rd.flatten() { fs_remove_tree(&e.path())?; }
+        for e in rd.flatten() { fs_remove_tree(&e.path(), count)?; }
         fs::remove_dir(p).map_err(|e| e.to_string())
     } else {
         fs::remove_file(p).map_err(|e| e.to_string())
@@ -605,10 +607,26 @@ pub(crate) fn fs_move_items(paths: &[String], dest_s: &str, cfg: &Config) -> Str
             }
             if fs::rename(&src, &target).is_err() {
                 fs_copy_tree(&src, &target, &mut count, &mut total)?;
-                fs_remove_tree(&src)?;
+                let mut removed = 0usize;
+                fs_remove_tree(&src, &mut removed)?;
             }
         }
         Ok(format!("{{\"ok\":true,\"moved\":{}}}", paths.len()))
+    })();
+    match res { Ok(j) => j, Err(e) => j_err(&e) }
+}
+
+pub(crate) fn fs_delete_items(paths: &[String], cfg: &Config) -> String {
+    let res = (|| -> Result<String, String> {
+        if paths.is_empty() { return Err("请先选择要删除的项目".to_string()); }
+        let roots = fs_allowed_roots(cfg);
+        let mut removed = 0usize;
+        for s in paths {
+            let p = fs_resolve_existing(s, cfg)?;
+            if roots.iter().any(|r| &p == r) { return Err("不允许删除根目录".to_string()); }
+            fs_remove_tree(&p, &mut removed)?;
+        }
+        Ok(format!("{{\"ok\":true,\"deleted\":{}}}", paths.len()))
     })();
     match res { Ok(j) => j, Err(e) => j_err(&e) }
 }
@@ -993,6 +1011,16 @@ pub(crate) fn handle_fs_api(
             let p = v.get("path").and_then(|x| x.as_str()).unwrap_or("");
             let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
             api_json(stream, "200 OK", &fs_rename_item(p, name, cfg));
+        }
+        ("POST", "/api/fs/delete") => {
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("invalid json")); return; }
+            };
+            let paths: Vec<String> = v.get("paths").and_then(|x| x.as_arr())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            api_json(stream, "200 OK", &fs_delete_items(&paths, cfg));
         }
         ("POST", "/api/fs/copy") | ("POST", "/api/fs/move") => {
             let v = match parse_json(body) {

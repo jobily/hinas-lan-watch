@@ -133,6 +133,8 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
 .fs-dropdown-menu.open{display:block}
 .fs-dropdown-menu div{padding:7px 14px;font-size:13px;cursor:pointer;white-space:nowrap;color:var(--ink)}
 .fs-dropdown-menu div:hover{background:#eff6ff;color:var(--blue)}
+.fs-dropdown-menu div.fs-danger{color:#dc2626;border-top:1px solid var(--line);margin-top:4px}
+.fs-dropdown-menu div.fs-danger:hover{background:#fef2f2;color:#b91c1c}
 .fs-dialog{background:#fff;border-radius:10px;width:min(92vw,520px);padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .fs-dialog h3{margin:0 0 12px;font-size:15px}
 .fs-dialog .fs-row{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
@@ -570,6 +572,8 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
   </div>
   <div class="fs-bar">
     <div class="fs-actions">
+      <button class="fs-action" onclick="fsSelectAll(true)">全选</button>
+      <button class="fs-action" onclick="fsSelectAll(false)">取消选择</button>
       <button class="fs-action" onclick="fsUploadPick()">上传</button>
       <div class="fs-dropdown">
         <button class="fs-action" onclick="fsToggleMenu(event,'fs-new-menu')">+ 新建 ▾</button>
@@ -585,7 +589,9 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
         <div class="fs-dropdown-menu" id="fs-more-menu">
           <div onclick="fsCopyAction()">复制到</div>
           <div onclick="fsMoveAction()">移动到</div>
+          <div onclick="fsZipCurrent()">打包当前目录</div>
           <div onclick="fsInfoAction()">文件信息</div>
+          <div class="fs-danger" onclick="fsDeleteAction()">删除</div>
         </div>
       </div>
     </div>
@@ -595,11 +601,6 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     <input type="text" id="fs-query" style="width:180px" placeholder="递归搜索文件名..." onkeydown="if(event.key==='Enter')fsSearch()">
     <button class="small" onclick="fsSearch()">搜索</button>
     <button class="secondary small" onclick="fsClearSearch()">退出搜索</button>
-  </div>
-  <div class="fs-bar">
-    <button class="secondary small" onclick="fsSelectAll(true)">全选</button>
-    <button class="secondary small" onclick="fsSelectAll(false)">取消选择</button>
-    <button class="secondary small" onclick="fsZipCurrent()">打包当前目录</button>
   </div>
   <div class="fs-layout">
     <div class="fs-sidebar"><div class="fs-tree-item" onclick="fsLoad(fsState.root)">快捷位置</div><div id="fs-tree"></div></div>
@@ -1509,7 +1510,7 @@ async function fsZip(items,label){
   }catch(e){toast(e.message)}
 }
 function fsZipSelected(){const items=[...fsState.selected].map(p=>p.startsWith(fsState.path+'/')?p.slice(fsState.path.length+1):p.split('/').pop());fsZip(items,fsState.path.split('/').pop()||'download')}
-function fsZipCurrent(){fsZip([],fsState.path.split('/').pop()||'download')}
+function fsZipCurrent(){fsCloseMenus();fsZip([],fsState.path.split('/').pop()||'download')}
 function fsEdInfo(){
   const t=document.getElementById('fs-ed-text').value;
   const lines=t?t.split('\n').length:1;
@@ -1712,6 +1713,20 @@ async function fsInfoAction(){
     document.getElementById('fs-info-body').innerHTML=rows.map(([k,v])=>`<div class="fs-kv"><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join('');
     document.getElementById('fs-info-modal').style.display='flex';
   }catch(e){toast('获取文件信息失败：'+e.message)}
+}
+async function fsDeleteAction(){
+  fsCloseMenus();
+  const sel=[...fsState.selected];
+  if(!sel.length){toast('请先勾选要删除的文件或文件夹');return}
+  const dirs=sel.filter(p=>{const e=(fsState.searchMode?fsState.searchResults:fsState.entries).find(x=>x.path===p);return e&&e.dir}).length;
+  const tip=dirs?`确定删除选中的 ${sel.length} 项（含 ${dirs} 个文件夹，将递归删除其全部内容）吗？此操作不可恢复！`:`确定删除选中的 ${sel.length} 项吗？此操作不可恢复！`;
+  if(!confirm(tip))return;
+  try{
+    const d=await fsJson('/api/fs/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths:sel})});
+    fsState.selected.clear();
+    toast('已删除 '+d.deleted+' 项');
+    if(fsState.path)fsLoad(fsState.path,true);
+  }catch(e){toast('删除失败：'+e.message)}
 }
 async function fsTreeRender(){
   const el=document.getElementById('fs-tree');el.innerHTML='<div class="muted" style="padding:6px;font-size:12px">目录树加载中...</div>';
