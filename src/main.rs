@@ -2456,9 +2456,10 @@ fn fs_read_entries(dir: &Path, hide_dot: bool) -> Vec<FsEntry> {
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         if hide_dot && name.starts_with('.') { continue; }
-        let md = match e.symlink_metadata() { Ok(m) => m, Err(_) => continue };
-        if md.file_type().is_symlink() { continue; }
-        let is_dir = md.is_dir();
+        let md = match fs::symlink_metadata(e.path()) { Ok(m) => m, Err(_) => continue };
+        let ft = md.file_type();
+        if ft.is_symlink() { continue; }
+        let is_dir = ft.is_dir();
         out.push(FsEntry {
             kind: fs_kind(&name, is_dir),
             name,
