@@ -11,22 +11,30 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.output }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: aarch64
+            os: ubuntu-latest
             target: aarch64-unknown-linux-musl
             output: lan_watch_aarch64
           - arch: armv7
+            os: ubuntu-latest
             target: armv7-unknown-linux-musleabihf
             output: lan_watch_armv7
+          - arch: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            output: lan_watch_windows_x64.exe
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust target
         run: rustup target add ${{ matrix.target }}
-      - name: Build static binary
+      - name: Build Linux static binary
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
         run: |
           set -euxo pipefail
           mkdir -p dist
@@ -35,6 +43,14 @@ jobs:
           ls -lh dist/${{ matrix.output }}
           file dist/${{ matrix.output }}
           test $(stat -c%s dist/${{ matrix.output }}) -gt 200000
+      - name: Build Windows binary
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & rustc --edition 2021 -O -C strip=symbols --target ${{ matrix.target }} src/main.rs -o dist/${{ matrix.output }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item dist/${{ matrix.output }} | Select-Object Name,Length
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -56,9 +72,10 @@ jobs:
         run: |
           set -euxo pipefail
           ls -lh dist
-          file dist/lan_watch_aarch64 dist/lan_watch_armv7
+          file dist/lan_watch_aarch64 dist/lan_watch_armv7 dist/lan_watch_windows_x64.exe
           test -s dist/lan_watch_aarch64
           test -s dist/lan_watch_armv7
+          test -s dist/lan_watch_windows_x64.exe
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -66,12 +83,12 @@ jobs:
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
           TAG="v1.0-${SHORT_SHA}"
-          NOTES=$(printf 'Static musl builds of lan_watch (commit %s):\n- lan_watch_aarch64: aarch64-unknown-linux-musl (HiNAS / 我家云)\n- lan_watch_armv7: armv7-unknown-linux-musleabihf (OneCloud / 玩客云 wanos)' "$SHORT_SHA")
+          NOTES=$(printf 'Builds of lan_watch (commit %s):\n- lan_watch_aarch64: aarch64-unknown-linux-musl (HiNAS / 我家云)\n- lan_watch_armv7: armv7-unknown-linux-musleabihf (OneCloud / 玩客云 wanos)\n- lan_watch_windows_x64.exe: x86_64-pc-windows-msvc (Windows 10/11 桌面版，默认端口 18090)' "$SHORT_SHA")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/lan_watch_aarch64 dist/lan_watch_armv7 \
+            gh release upload "$TAG" dist/lan_watch_aarch64 dist/lan_watch_armv7 dist/lan_watch_windows_x64.exe \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" dist/lan_watch_aarch64 dist/lan_watch_armv7 \
+            gh release create "$TAG" dist/lan_watch_aarch64 dist/lan_watch_armv7 dist/lan_watch_windows_x64.exe \
               --repo "$GITHUB_REPOSITORY" \
               --title "lan_watch $TAG" \
               --notes "$NOTES" --latest
