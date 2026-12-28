@@ -1,0 +1,175 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use crate::common::*;
+use crate::config::*;
+
+pub(crate) const MAX_HISTORY: usize = 200;
+pub(crate) const OFFLINE_AFTER_MISSES: u32 = 4;
+
+// ---------------- Scanning ----------------
+pub(crate) fn ping_ip(ip: &str) -> bool {
+    Command::new("ping")
+        .args(["-c", "1", "-W", "1", ip])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map(|s| s.success()).unwrap_or(false)
+}
+
+pub(crate) fn tcp_probe(ip: &str) -> bool {
+    for p in [80u16, 8080, 22, 443, 5357, 554] {
+        if let Ok(addr) = format!("{}:{}", ip, p).parse::<SocketAddr>() {
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn parallel_filter(items: Vec<String>, batch: usize, f: fn(&str) -> bool) -> HashSet<String> {
+    let mut result = HashSet::new();
+    for chunk in items.chunks(batch) {
+        let handles: Vec<_> = chunk.iter().map(|ip| {
+            let ip = ip.clone();
+            thread::spawn(move || if f(&ip) { Some(ip) } else { None })
+        }).collect();
+        for h in handles {
+            if let Ok(Some(ip)) = h.join() { result.insert(ip); }
+        }
+    }
+    result
+}
+
+pub(crate) fn valid_mac(mac: &str) -> bool {
+    let parts: Vec<&str> = mac.split(':').collect();
+    parts.len() == 6
+        && parts.iter().all(|p| p.len() == 2 && u8::from_str_radix(p, 16).is_ok())
+        && mac != "00:00:00:00:00:00"
+        && mac != "ff:ff:ff:ff:ff:ff"
+}
+
+pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    if let Ok(content) = fs::read_to_string("/proc/net/arp") {
+        for line in content.lines().skip(1) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 6 { continue; }
+            let flags = u32::from_str_radix(parts[2].trim_start_matches("0x"), 16).unwrap_or(0);
+            let mac = parts[3].to_lowercase();
+            if flags & 0x2 != 0 && parts[0].starts_with(&format!("{}.", subnet)) && valid_mac(&mac) {
+                map.insert(parts[0].to_string(), mac);
+            }
+        }
+    }
+    map
+}
+
+pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
+    let mut local_ip = None;
+    let mut iface = None;
+    if let Ok(content) = fs::read_to_string("/proc/net/route") {
+        for line in content.lines().skip(1) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() > 2 && parts[1] == "00000000" {
+                iface = Some(parts[0].to_string());
+                break;
+            }
+        }
+    }
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("192.168.1.1:80").is_ok() {
+            local_ip = sock.local_addr().ok().map(|a| a.ip().to_string());
+        }
+    }
+    let mut local_mac = None;
+    let candidates: Vec<String> = iface.clone().into_iter().chain(vec!["wlan0".to_string(), "eth0".to_string()]).collect();
+    for name in candidates {
+        if let Ok(addr) = fs::read_to_string(format!("/sys/class/net/{}/address", name)) {
+            let addr = addr.trim().to_lowercase();
+            if valid_mac(&addr) { local_mac = Some(addr); break; }
+        }
+    }
+    (local_ip, local_mac)
+}
+
+pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, subnet: &str, data_path: &str) {
+    {
+        let mut g = st.lock().unwrap();
+        if g.scanning { return; }
+        g.scanning = true;
+    }
+    let ips: Vec<String> = (1..=254u8).map(|i| format!("{}.{}", subnet, i)).collect();
+    let ping_ok = parallel_filter(ips, 64, ping_ip);
+    let arp = read_arp(subnet);
+    let not_ping: Vec<String> = arp.keys().filter(|ip| !ping_ok.contains(*ip)).cloned().collect();
+    let tcp_ok = parallel_filter(not_ping, 64, tcp_probe);
+    let mut online_ips = ping_ok;
+    online_ips.extend(tcp_ok);
+
+    let (self_ip, self_mac) = local_net_info();
+    if let Some(sip) = &self_ip { online_ips.insert(sip.clone()); }
+
+    let mut found: HashMap<String, String> = HashMap::new();
+    for ip in &online_ips {
+        if let Some(mac) = arp.get(ip) {
+            found.insert(mac.clone(), ip.clone());
+        }
+    }
+    if let (Some(sip), Some(smac)) = (&self_ip, &self_mac) {
+        found.insert(smac.clone(), sip.clone());
+    }
+
+    let now = now_ts();
+    {
+        let mut g = st.lock().unwrap();
+        for (mac, ip) in &found {
+            let is_self = self_mac.as_deref() == Some(mac.as_str());
+            let entry = g.devices.entry(mac.clone()).or_insert_with(|| Device::new(mac.clone(), ip.clone(), now, is_self));
+            entry.is_self = is_self;
+            entry.ip = ip.clone();
+            entry.last_seen = now;
+            entry.miss_count = 0;
+            if !entry.online {
+                entry.online = true;
+                entry.current_start = now;
+                for s in entry.history.iter_mut() { if s.end == 0 { s.end = now; } }
+                entry.history.push(Session { ip: ip.clone(), start: now, end: 0 });
+            } else if entry.current_start == 0 {
+                entry.current_start = now;
+            }
+            let has_open = entry.history.last().map(|s| s.end == 0).unwrap_or(false);
+            if !has_open {
+                entry.history.push(Session { ip: ip.clone(), start: entry.current_start, end: 0 });
+            }
+        }
+        for (mac, dev) in g.devices.iter_mut() {
+            if found.contains_key(mac) { continue; }
+            if dev.online {
+                dev.miss_count += 1;
+                if dev.miss_count >= OFFLINE_AFTER_MISSES {
+                    dev.online = false;
+                    dev.last_offline = now;
+                    dev.current_start = 0;
+                    for s in dev.history.iter_mut() { if s.end == 0 { s.end = now; } }
+                }
+            }
+        }
+        for dev in g.devices.values_mut() {
+            if dev.history.len() > MAX_HISTORY {
+                let n = dev.history.len() - MAX_HISTORY;
+                dev.history.drain(0..n);
+            }
+        }
+        g.last_scan = now;
+        g.scanning = false;
+        g.scan_count += 1;
+        save_state(&g, data_path);
+    }
+}

@@ -1,0 +1,1523 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__PAGE_TITLE__</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#1f2937;--muted:#6b7280;--line:#e5e7eb;--blue:#2563eb;--green:#16a34a;--gray:#9ca3af}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#1e293b;color:#fff;padding:16px 24px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+header h1{font-size:19px;margin:0;font-weight:600}
+.badges{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13px}
+.badge{background:rgba(255,255,255,.12);padding:4px 10px;border-radius:999px}
+.badge.on{background:rgba(34,197,94,.25);color:#bbf7d0}
+.badge.scan{background:#f59e0b;color:#111827}
+main{padding:20px 24px;max-width:1500px;margin:0 auto}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+button{background:var(--blue);color:#fff;border:none;padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px}
+button.secondary{background:#e2e8f0;color:#1e293b}
+button.small{padding:4px 10px;font-size:12px}
+input.search{padding:7px 12px;border:1px solid var(--line);border-radius:6px;font-size:13px;width:220px}
+.card{background:var(--card);border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.06);overflow:hidden}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:1080px}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+th{background:#f8fafc;color:var(--muted);font-weight:600;font-size:12px;position:sticky;top:0}
+tr.offline td{color:#6b7280;background:#fafbfc}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.dot.on{background:var(--green);box-shadow:0 0 0 3px rgba(22,163,74,.15)}
+.dot.off{background:var(--gray)}
+.tag{display:inline-block;background:#eef2ff;color:#4338ca;font-size:11px;padding:1px 6px;border-radius:4px;margin-left:5px}
+.tag.self{background:#dcfce7;color:#166534}
+.name-cell{display:flex;align-items:center;gap:6px}
+.name-cell input{width:170px;padding:5px 8px;border:1px solid transparent;border-radius:5px;font-size:13px;background:transparent}
+.name-cell input:hover,.name-cell input:focus{border-color:var(--blue);background:#fff;outline:none}
+.muted{color:var(--muted);font-size:12px}
+.hist-box{padding:10px 20px;background:#f8fafc}
+.hist-box table{min-width:auto;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--line)}
+.toast{position:fixed;bottom:24px;right:24px;background:#111827;color:#fff;padding:10px 18px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;font-size:13px}
+.toast.show{opacity:.92}
+.tabs{background:#fff;padding:0 24px;border-bottom:1px solid var(--line);display:flex;gap:8px}
+.tabs .tab{background:transparent;color:var(--muted);border-bottom:3px solid transparent;border-radius:0;padding:12px 18px;font-size:14px;font-weight:600}
+.tabs .tab.active{color:var(--blue);border-bottom-color:var(--blue)}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:14px}
+.fcard{background:#fff;border-radius:10px;padding:16px 18px;box-shadow:0 1px 3px rgba(0,0,0,.06);border:1px solid var(--line);margin-bottom:14px}
+.fcard h3{margin:0 0 12px;font-size:15px}
+.frow{display:flex;align-items:center;gap:8px;margin-bottom:9px;flex-wrap:wrap}
+.frow label{width:118px;font-size:13px;color:var(--muted);flex-shrink:0}
+.frow input,.frow select{flex:1;min-width:140px;padding:6px 9px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+.ftable{width:100%;border-collapse:collapse;font-size:12px;min-width:880px}
+.ftable th,.ftable td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.ftable th{background:#f8fafc;color:var(--muted);font-size:12px}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;background:#e5e7eb;color:#374151}
+.pill.ok{background:#dcfce7;color:#166534}
+.pill.bad{background:#fee2e2;color:#991b1b}
+textarea.code{width:100%;min-height:230px;font-family:Consolas,Monaco,monospace;font-size:12px;border:1px solid var(--line);border-radius:6px;padding:10px;background:#0f172a;color:#e2e8f0;line-height:1.5;box-sizing:border-box}
+pre.logbox{max-height:260px;overflow:auto;background:#0f172a;color:#cbd5e1;padding:10px;border-radius:6px;font-size:12px;white-space:pre-wrap;margin:6px 0 0}
+.fbanner{display:none;margin-bottom:12px;padding:10px 14px;border-radius:8px;font-size:13px;white-space:pre-wrap;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a}
+.fbanner.err{background:#fef2f2;border-color:#fecaca;color:#991b1b}
+.fbanner.ok{background:#f0fdf4;border-color:#bbf7d0;color:#166534}
+.subtabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.subtabs button{background:#e2e8f0;color:#334155}
+.subtabs button.active{background:var(--blue);color:#fff}
+details.rawbox{margin-top:10px}
+details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bottom:8px}
+.danger-btn{background:#dc2626 !important}
+.stable{width:100%;border-collapse:collapse;font-size:12px;min-width:0}
+.stable th,.stable td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.stable th{background:#f8fafc;color:var(--muted);font-weight:600}
+.meter{height:8px;background:#e5e7eb;border-radius:99px;overflow:hidden;flex:1;min-width:70px}
+.meter-fill{height:100%;border-radius:99px;transition:width .3s}
+.kpi{font-size:30px;font-weight:700;line-height:1.2;margin-bottom:6px}
+.sys-kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:12px}
+.sys-kv:last-child{border-bottom:none}
+.core-box{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.fs-layout{display:grid;grid-template-columns:230px 1fr;gap:12px;align-items:start}
+.fs-sidebar{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px;max-height:70vh;overflow:auto;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.fs-tree-item{padding:5px 6px;font-size:12px;cursor:pointer;border-radius:5px;display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fs-tree-item:hover{background:#eff6ff;color:var(--blue)}
+.fs-tree-item.active{background:#dbeafe;color:#1d4ed8;font-weight:600}
+.fs-tree-children{padding-left:14px}
+.fs-main{background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.05);overflow:hidden}
+.fs-crumb{padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;background:#f8fafc}
+.fs-crumb a{color:var(--blue);text-decoration:none;cursor:pointer}
+.fs-crumb a:hover{text-decoration:underline}
+.fs-table{width:100%;border-collapse:collapse;font-size:13px}
+.fs-table th,.fs-table td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.fs-table th{background:#f8fafc;color:var(--muted);font-size:12px;font-weight:600;position:sticky;top:0}
+.fs-table tr:hover td{background:#f1f5f9}
+.fs-table tr.sel td{background:#eff6ff}
+.fs-name{display:flex;align-items:center;gap:8px;cursor:pointer;max-width:560px;overflow:hidden;text-overflow:ellipsis}
+.fs-name:hover{color:var(--blue)}
+.fs-badge{display:inline-block;min-width:38px;text-align:center;font-size:10px;font-weight:700;padding:2px 4px;border-radius:4px;background:#e2e8f0;color:#475569;flex-shrink:0}
+.fs-badge.dir{background:#dbeafe;color:#1d4ed8}.fs-badge.image{background:#fce7f3;color:#be185d}
+.fs-badge.video{background:#ede9fe;color:#6d28d9}.fs-badge.audio{background:#dcfce7;color:#15803d}
+.fs-badge.text{background:#fef3c7;color:#b45309}.fs-badge.pdf{background:#fee2e2;color:#b91c1c}
+.fs-badge.archive{background:#ffedd5;color:#c2410c}
+.fs-icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px;padding:14px}
+.fs-icon-card{border:1px solid var(--line);border-radius:8px;padding:10px 6px;text-align:center;cursor:pointer;background:#fff}
+.fs-icon-card:hover{border-color:var(--blue);background:#f8fafc}
+.fs-icon-card.sel{border-color:var(--blue);background:#eff6ff}
+.fs-icon-card .fs-ico{font-size:11px;font-weight:700;letter-spacing:.5px;padding:10px 0;color:var(--muted)}
+.fs-icon-card .fs-cap{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fs-icon-card .fs-sub{font-size:11px;color:var(--muted);margin-top:3px}
+.fs-status{padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);background:#f8fafc;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.fs-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.fs-bar input[type=text]{padding:6px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+.fs-bar select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:13px;background:#fff}
+.fs-bar label{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
+.fs-modal{position:fixed;inset:0;background:rgba(15,23,42,.72);z-index:50;display:flex;align-items:center;justify-content:center;padding:24px}
+.fs-modal-box{background:#fff;border-radius:10px;width:min(94vw,1100px);max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.fs-modal-head{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;font-weight:600}
+.fs-modal-body{padding:14px;overflow:auto;background:#f8fafc;min-height:220px;display:flex;align-items:center;justify-content:center}
+.fs-modal-body img{max-width:100%;max-height:72vh;object-fit:contain}
+.fs-modal-body video,.fs-modal-body audio{max-width:100%;max-height:72vh}
+.fs-modal-body iframe{width:100%;height:72vh;border:none}
+.fs-modal-body pre{margin:0;width:100%;max-height:70vh;overflow:auto;background:#0f172a;color:#e2e8f0;padding:14px;border-radius:6px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.fs-editor-area{width:100%;min-height:60vh;resize:vertical;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;padding:12px;background:#0f172a;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;line-height:1.55;tab-size:2;outline:none}
+.fs-editor-area:focus{border-color:var(--blue)}
+.fs-editor-foot{padding:7px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);background:#f8fafc;display:flex;justify-content:space-between;gap:8px}
+.fs-new-box{background:#fff;border-radius:10px;width:min(92vw,460px);padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.fs-new-box h3{margin:0 0 12px;font-size:15px}
+.fs-new-box input[type=text],.fs-new-box textarea{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px;margin-bottom:10px}
+.fs-new-box textarea{min-height:110px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+.fs-new-box .fs-new-actions{display:flex;justify-content:flex-end;gap:8px}
+.fs-empty{padding:40px;text-align:center;color:var(--muted);font-size:13px}
+@media(max-width:900px){.fs-layout{grid-template-columns:1fr}.fs-sidebar{max-height:180px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>__PAGE_TITLE__</h1>
+  <div class="badges">
+    <span id="b-online" class="badge on">在线 -</span>
+    <span id="b-total" class="badge">共 -</span>
+    <span id="b-scan" class="badge">扫描状态</span>
+    <span id="b-last" class="badge">最后扫描 -</span>
+  </div>
+</header>
+<nav class="tabs">
+  <button type="button" class="tab active" id="tab-btn-sys" onclick="switchTab('sys')">系统状态</button>
+  <button type="button" class="tab" id="tab-btn-dev" onclick="switchTab('dev')">设备监控</button>
+  <button type="button" class="tab" id="tab-btn-frp" onclick="switchTab('frp')">FRP 配置</button>
+  <button type="button" class="tab" id="tab-btn-wg" onclick="switchTab('wg')">WireGuard</button>
+  <button type="button" class="tab" id="tab-btn-fs" onclick="switchTab('fs')">文件浏览</button>
+</nav>
+<main id="view-sys">
+  <div class="toolbar">
+    <button class="secondary" onclick="sysLoad(true)">立即刷新</button>
+    <label class="muted"><input type="checkbox" id="sys-auto" checked> 自动刷新(3秒)</label>
+    <span class="muted" id="sys-updated">加载中...</span>
+  </div>
+  <div class="fgrid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
+    <div class="fcard" style="margin-bottom:0">
+      <h3>CPU 使用率</h3>
+      <div class="kpi" id="sys-cpu-pct">-</div>
+      <div class="frow" style="margin-bottom:8px"><div class="meter"><div id="sys-cpu-bar" class="meter-fill"></div></div></div>
+      <div class="sys-kv"><span class="muted">负载 (1/5/15分钟)</span><span id="sys-load">-</span></div>
+      <div class="sys-kv"><span class="muted">运行频率</span><span id="sys-freq">-</span></div>
+      <div class="sys-kv"><span class="muted">CPU 型号 / 核心</span><span id="sys-cpumodel">-</span></div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>内存使用</h3>
+      <div class="kpi" id="sys-mem-pct">-</div>
+      <div class="frow" style="margin-bottom:8px"><div class="meter"><div id="sys-mem-bar" class="meter-fill"></div></div></div>
+      <div class="sys-kv"><span class="muted">已用 / 总计</span><span id="sys-mem-txt">-</span></div>
+      <div class="sys-kv"><span class="muted">可用 / 缓存</span><span id="sys-mem-avail">-</span></div>
+      <div class="sys-kv"><span class="muted">Swap</span><span id="sys-swap-txt">-</span></div>
+      <div class="frow" style="margin-bottom:0"><div class="meter"><div id="sys-swap-bar" class="meter-fill"></div></div></div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>温度与运行时长</h3>
+      <div class="kpi" id="sys-temp">-</div>
+      <div class="sys-kv"><span class="muted">各温度传感器</span><span id="sys-temps">-</span></div>
+      <div class="sys-kv"><span class="muted">已运行时间</span><span id="sys-uptime">-</span></div>
+      <div class="sys-kv"><span class="muted">启动时间</span><span id="sys-boot">-</span></div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>盒子配置信息</h3>
+      <div class="sys-kv"><span class="muted">设备型号</span><b id="sys-model">-</b></div>
+      <div class="sys-kv"><span class="muted">主机名</span><span id="sys-hostname">-</span></div>
+      <div class="sys-kv"><span class="muted">系统 / 内核</span><span id="sys-os">-</span></div>
+      <div class="sys-kv"><span class="muted">CPU 架构</span><span id="sys-arch">-</span></div>
+      <div class="sys-kv"><span class="muted">进程总数</span><span id="sys-proctotal">-</span></div>
+    </div>
+  </div>
+
+  <div class="fcard" style="margin-top:14px">
+    <h3>各 CPU 核心占用</h3>
+    <div id="sys-cores" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px"></div>
+  </div>
+
+  <div class="fgrid">
+    <div class="fcard" style="margin-bottom:0">
+      <h3>磁盘 / 存储空间</h3>
+      <div class="table-wrap"><table class="stable" id="sys-disks-tbl">
+        <thead><tr><th>挂载点</th><th>设备 / 类型</th><th>容量占用</th><th>可用 / 总计</th></tr></thead>
+        <tbody id="sys-disks-body"></tbody>
+      </table></div>
+      <details class="rawbox"><summary>块设备列表 (lsblk)</summary><pre id="sys-lsblk" style="background:#f8fafc;padding:10px;border-radius:6px;font-size:12px;overflow:auto;margin:6px 0 0"></pre></details>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>网络接口</h3>
+      <div class="table-wrap"><table class="stable">
+        <thead><tr><th>接口</th><th>IP 地址</th><th>MAC</th><th>速率</th><th>状态</th></tr></thead>
+        <tbody id="sys-nets-body"></tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <div class="fgrid">
+    <div class="fcard" style="margin-bottom:0">
+      <h3>程序 / 服务运行情况（运行中与异常服务）</h3>
+      <div class="table-wrap" style="max-height:380px;overflow-y:auto"><table class="stable">
+        <thead><tr><th>服务</th><th>状态</th><th>说明</th></tr></thead>
+        <tbody id="sys-svc-body"></tbody>
+      </table></div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>Docker 容器运行情况</h3>
+      <div class="table-wrap"><table class="stable">
+        <thead><tr><th>容器名</th><th>状态</th><th>镜像</th></tr></thead>
+        <tbody id="sys-docker-body"></tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <div class="fcard" style="margin-top:14px">
+    <div class="frow" style="margin-bottom:10px">
+      <h3 style="margin:0;margin-right:12px">进程监控</h3>
+      <select id="sys-psort" onchange="renderSysProcs()" style="padding:5px 8px;border:1px solid var(--line);border-radius:6px">
+        <option value="cpu">按 CPU 占用排序</option>
+        <option value="mem">按内存占用排序</option>
+      </select>
+      <input class="search" id="sys-pq" placeholder="筛选进程名 / PID / 命令" oninput="renderSysProcs()" style="padding:5px 10px;width:230px">
+      <span class="muted">（仅显示 CPU / 内存占用最高的进程）</span>
+    </div>
+    <div class="table-wrap" style="max-height:480px;overflow-y:auto"><table class="stable">
+      <thead><tr><th>PID</th><th>进程名</th><th>状态</th><th>CPU %</th><th>内存</th><th>命令行</th></tr></thead>
+      <tbody id="sys-procs-body"></tbody>
+    </table></div>
+  </div>
+</main>
+<main id="view-devices" style="display:none">
+  <div class="toolbar">
+    <button onclick="triggerScan()">立即扫描</button>
+    <select id="filter" onchange="render()" style="padding:6px 10px;border-radius:6px;border:1px solid var(--line);font-size:13px">
+      <option value="all">全部设备</option>
+      <option value="online" selected>仅在线</option>
+      <option value="offline">仅离线</option>
+    </select>
+    <input class="search" id="q" placeholder="搜索名称 / IP / MAC" oninput="render()">
+    <label class="muted"><input type="checkbox" id="auto" checked> 自动刷新(10秒)</label>
+    <span class="muted" id="meta"></span>
+  </div>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr>
+        <th>状态</th><th>设备名称（可编辑）</th><th>IP 地址</th><th>MAC 地址</th><th>类型参考</th>
+        <th>本次上线时间</th><th>最近下线时间</th><th>时长</th><th>历史记录</th>
+      </tr></thead>
+      <tbody id="rows"><tr><td colspan="9" style="text-align:center;padding:30px">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</main>
+<main id="view-frp" style="display:none">
+  <div id="frp-banner" class="fbanner"></div>
+
+  <div class="fgrid">
+    <div class="fcard" style="margin-bottom:0">
+      <h3>本机 frps 服务端 <span id="frp-s-state" class="pill">读取中</span></h3>
+      <div class="muted" id="frp-s-meta" style="margin-bottom:10px">-</div>
+      <div class="toolbar" style="margin-bottom:0">
+        <button class="small secondary" onclick="frpSvc('frps','start')">启动</button>
+        <button class="small secondary" onclick="frpSvc('frps','stop')">停止</button>
+        <button class="small" onclick="frpSvc('frps','restart')">重启 frps</button>
+        <button class="small secondary" onclick="frpReloadOverview();frpLoadStatus(true)">刷新状态</button>
+      </div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>本机 frpc 客户端 <span id="frp-c-state" class="pill">读取中</span></h3>
+      <div class="muted" id="frp-c-meta" style="margin-bottom:10px">-</div>
+      <div class="toolbar" style="margin-bottom:0">
+        <button class="small secondary" onclick="frpSvc('frpc','start')">启动</button>
+        <button class="small secondary" onclick="frpSvc('frpc','stop')">停止</button>
+        <button class="small" onclick="frpSvc('frpc','restart')">重启 frpc</button>
+        <button class="small secondary" id="frp-c-enable-btn" onclick="frpToggleEnable('frpc')">切换开机自启</button>
+      </div>
+    </div>
+  </div>
+  <div style="height:14px"></div>
+
+  <div class="subtabs">
+    <button type="button" id="sub-btn-ov" class="active" onclick="switchFrpSub('ov')">在线隧道 / 客户端</button>
+    <button type="button" id="sub-btn-srv" onclick="switchFrpSub('srv')">frps 服务端配置</button>
+    <button type="button" id="sub-btn-cli" onclick="switchFrpSub('cli')">frpc 穿透规则</button>
+  </div>
+
+  <div id="sp-ov">
+    <div class="fcard">
+      <h3>frps Dashboard 在线隧道 <span class="muted" id="frp-t-count"></span></h3>
+      <div class="muted" id="frp-sinfo" style="margin-bottom:10px">加载中…</div>
+      <div class="table-wrap">
+        <table class="ftable">
+          <thead><tr><th>状态</th><th>隧道名称</th><th>类型</th><th>客户端目标</th><th>远端映射</th><th>当前连接</th><th>今日入/出流量</th><th>最近上线时间</th></tr></thead>
+          <tbody id="frp-trows"><tr><td colspan="8">加载中…</td></tr></tbody>
+        </table>
+      </div>
+      <details class="rawbox" ontoggle="if(this.open)frpLoadStatus(true)">
+        <summary>查看运行日志（frps / frpc，点击展开刷新）</summary>
+        <div class="muted">frps 日志</div><pre class="logbox" id="frp-slog">-</pre>
+        <div class="muted" style="margin-top:8px">frpc 日志</div><pre class="logbox" id="frp-clog">-</pre>
+      </details>
+    </div>
+  </div>
+
+  <div id="sp-srv" style="display:none">
+    <div class="fgrid">
+      <div class="fcard" style="margin-bottom:0">
+        <h3>监听与认证</h3>
+        <div class="frow"><label>bindPort 端口</label><input id="frp-s-bport" type="number" min="1" max="65535"></div>
+        <div class="frow"><label>auth.token 令牌</label><input id="frp-s-token" placeholder="客户端连接需一致的 token"></div>
+      </div>
+      <div class="fcard" style="margin-bottom:0">
+        <h3>Dashboard / 白名单 / 日志</h3>
+        <div class="frow"><label>webServer.addr</label><input id="frp-s-waddr" placeholder="0.0.0.0 或本机 IP"></div>
+        <div class="frow"><label>webServer.port</label><input id="frp-s-wport" type="number" min="0" max="65535"></div>
+        <div class="frow"><label>Dashboard 账号</label><input id="frp-s-wuser"></div>
+        <div class="frow"><label>Dashboard 密码</label><input id="frp-s-wpass"></div>
+        <div class="frow"><label>allowPorts 白名单</label><input id="frp-s-aports" placeholder="留空不限；如 51821, 10089, 7000-7100"></div>
+        <div class="frow"><label>日志级别 log.level</label><select id="frp-s-lvl"><option value="trace">trace</option><option value="debug">debug</option><option value="info">info</option><option value="warn">warn</option><option value="error">error</option></select></div>
+        <div class="frow"><label>日志文件 log.to</label><input id="frp-s-lto" placeholder="/var/log/frps.log"></div>
+      </div>
+    </div>
+    <div style="height:12px"></div>
+    <div class="fcard">
+      <div class="toolbar" style="margin-bottom:0">
+        <button onclick="frpSaveServer(false,false)">保存并应用（校验+重启 frps）</button>
+        <button class="secondary" onclick="frpSaveServer(false,true)">语法预检（不影响线上）</button>
+        <button class="secondary" onclick="frpReloadOverview()">重新加载配置</button>
+        <span class="muted">保存前自动备份；若新配置导致服务启动失败会自动回滚。</span>
+      </div>
+      <details class="rawbox">
+        <summary>高级：直接编辑 frps.toml 原始内容</summary>
+        <textarea class="code" id="frp-s-raw"></textarea>
+        <div class="toolbar" style="margin-top:8px;margin-bottom:0">
+          <button class="small" onclick="frpSaveServer(true,false)">保存原始 TOML 并重启</button>
+          <button class="small secondary" onclick="frpSaveServer(true,true)">仅预检原始 TOML</button>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div id="sp-cli" style="display:none">
+    <div class="fcard">
+      <h3>frpc 连接的服务端（serverAddr）</h3>
+      <div class="fgrid" style="margin-bottom:6px">
+        <div class="frow"><label>serverAddr</label><input id="frp-c-saddr" placeholder="FRP 服务器域名或 IP"></div>
+        <div class="frow"><label>serverPort</label><input id="frp-c-sport" type="number" min="1" max="65535"></div>
+        <div class="frow"><label>auth.token</label><input id="frp-c-token" placeholder="与服务端 token 一致"></div>
+      </div>
+      <div class="toolbar" style="margin-bottom:0">
+        <button class="small secondary" onclick="frpFillLocalFrps()">填入本机 frps 参数</button>
+        <button class="small" onclick="frpSaveClientBase(false)">保存基础设置（不重启）</button>
+        <button class="small secondary" onclick="frpSaveClientBase(true)">保存并重启 frpc</button>
+      </div>
+    </div>
+
+    <div class="fgrid">
+      <div class="fcard" style="margin-bottom:0">
+        <h3 id="frp-p-title">添加穿透隧道</h3>
+        <input type="hidden" id="frp-p-old">
+        <div class="frow"><label>隧道名称</label><input id="frp-p-name" placeholder="如 ssh-nas-123"></div>
+        <div class="frow"><label>协议类型</label><select id="frp-p-type" onchange="frpTypeChange()"><option value="tcp">tcp</option><option value="udp">udp</option><option value="http">http</option><option value="https">https</option></select></div>
+        <div class="frow"><label>目标内网 IP</label><input id="frp-p-ip" value="127.0.0.1"><select id="frp-p-pick" style="max-width:210px" onchange="if(this.value){document.getElementById('frp-p-ip').value=this.value}" title="从扫描到的内网设备选择"></select></div>
+        <div class="frow"><label>本地端口</label><input id="frp-p-lport" type="number" min="1" max="65535" placeholder="设备上的端口"></div>
+        <div class="frow"><label></label><span class="muted">常用：
+          <button type="button" class="small secondary" onclick="setLPort(22)">SSH 22</button>
+          <button type="button" class="small secondary" onclick="setLPort(445)">SMB 445</button>
+          <button type="button" class="small secondary" onclick="setLPort(80)">HTTP 80</button>
+          <button type="button" class="small secondary" onclick="setLPort(88)">OMV 88</button>
+          <button type="button" class="small secondary" onclick="setLPort(5678)">AList 5678</button>
+          <button type="button" class="small secondary" onclick="setLPort(18090)">监控 18090</button>
+        </span></div>
+        <div class="frow" id="frp-p-rprow"><label>远端端口</label><input id="frp-p-rport" type="number" min="0" max="65535" placeholder="frps 服务器对外端口"></div>
+        <div id="frp-p-hrows" style="display:none">
+          <div class="frow"><label>子域名</label><input id="frp-p-sub" placeholder="如 nas（需服务端配置 subdomainHost）"></div>
+          <div class="frow"><label>自定义域名</label><input id="frp-p-dom" placeholder="多个用逗号分隔，如 nas.example.com"></div>
+        </div>
+        <div class="toolbar" style="margin-top:10px;margin-bottom:0">
+          <button onclick="frpSaveProxy()">保存隧道规则</button>
+          <button class="secondary" onclick="frpResetProxyForm()">清空表单</button>
+          <label class="muted"><input type="checkbox" id="frp-c-autorestart" checked> 保存后重启运行中的 frpc</label>
+        </div>
+        <div class="muted" style="margin-top:8px">提示：若 frpc 当前未运行，保存只会写入配置，不会自动开启隧道；配好后到上方点“启动”即可。</div>
+      </div>
+      <div class="fcard" style="margin-bottom:0">
+        <h3>现有 frpc 隧道 <span class="muted" id="frp-p-count"></span></h3>
+        <div class="table-wrap">
+          <table class="ftable">
+            <thead><tr><th>名称</th><th>类型</th><th>本地目标</th><th>远端映射</th><th>操作</th></tr></thead>
+            <tbody id="frp-prows"><tr><td colspan="5">暂无隧道</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="fcard">
+      <details class="rawbox" style="margin-top:0">
+        <summary>高级：直接编辑 frpc.toml 原始内容（支持 https2http 等插件配置）</summary>
+        <textarea class="code" id="frp-c-raw"></textarea>
+        <div class="toolbar" style="margin-top:8px;margin-bottom:0">
+          <button class="small" onclick="frpSaveClientRaw(true)">保存并应用</button>
+          <button class="small secondary" onclick="frpSaveClientRaw(false)">仅语法预检</button>
+        </div>
+      </details>
+    </div>
+  </div>
+</main>
+<main id="view-wg" style="display:none">
+  <div id="wg-banner" class="fbanner"></div>
+  <div class="fcard">
+    <div class="toolbar" style="margin-bottom:10px">
+      <span class="muted">接口</span>
+      <select id="wg-iface-sel" onchange="wgSwitchIface()" style="padding:5px 10px;border-radius:6px;border:1px solid var(--line);font-size:13px"></select>
+      <button type="button" class="small secondary" onclick="wgNewIface()">新建接口</button>
+      <span id="wg-state-pill" class="pill">读取中</span>
+      <span id="wg-fw-pill" class="pill">ip_forward</span>
+      <span class="muted" id="wg-up-addr"></span>
+    </div>
+    <div class="muted" id="wg-meta" style="margin-bottom:8px">-</div>
+    <div class="frow" style="margin-bottom:10px"><label>服务器公钥</label><span id="wg-srv-pub" class="muted" style="user-select:all">-</span><button type="button" class="small secondary" onclick="wgCopyText(wgData?wgData.serverPubKey:'','服务器公钥')">复制</button></div>
+    <div class="toolbar" style="margin-bottom:0">
+      <button type="button" class="small secondary" onclick="wgSvc('start')">启动</button>
+      <button type="button" class="small secondary" onclick="wgSvc('stop')">停止</button>
+      <button type="button" class="small" onclick="wgSvc('restart')">重启接口</button>
+      <button type="button" class="small secondary" id="wg-enable-btn" onclick="wgToggleEnable()">切换开机自启</button>
+      <button type="button" class="small secondary" onclick="wgLoad(true)">刷新状态</button>
+    </div>
+  </div>
+
+  <div class="subtabs">
+    <button type="button" id="wsub-ov" class="active" onclick="switchWgSub('ov')">节点管理 / 实时连接</button>
+    <button type="button" id="wsub-cfg" onclick="switchWgSub('cfg')">服务端设置</button>
+  </div>
+
+  <div id="wsp-ov">
+    <div class="fgrid">
+      <div class="fcard" style="margin-bottom:0">
+        <h3 id="wg-p-title">添加节点（客户端 Peer）</h3>
+        <input type="hidden" id="wg-p-oldpub">
+        <div class="frow"><label>节点备注名</label><input id="wg-p-name" placeholder="如 手机、笔记本、异地路由"></div>
+        <div class="frow"><label>PublicKey 公钥</label><input id="wg-p-pub" placeholder="客户端公钥；或点下方按钮一键生成" oninput="sv('wg-p-priv','')"></div>
+        <div class="frow"><label>客户端私钥</label><input id="wg-p-priv" type="password" placeholder="自动生成时填入（仅用于导出配置，不写入服务端）" autocomplete="off"></div>
+        <div class="toolbar" style="margin-top:-4px;margin-bottom:10px">
+          <button type="button" class="small secondary" onclick="wgGenForPeer()">一键生成客户端密钥对</button>
+          <label class="muted"><input type="checkbox" id="wg-p-genpsk" checked> 附加预共享密钥 PSK</label>
+          <button type="button" class="small secondary" onclick="wgTogglePrivVis()">显/隐私钥</button>
+        </div>
+        <div class="frow"><label>AllowedIPs</label><input id="wg-p-ips" placeholder="自动分配如 10.0.0.2/32"></div>
+        <div class="frow"><label>Keepalive</label><input id="wg-p-ka" type="number" min="0" max="65535" placeholder="25"></div>
+        <div class="frow"><label>客户端 AllowedIPs</label><input id="wg-p-clientallowed" value="0.0.0.0/0" placeholder="0.0.0.0/0 全局走隧道，或填内网段分流"></div>
+        <div class="frow"><label>导出 Endpoint</label><input id="wg-ep-host" placeholder="公网IP/域名，或内网IP"></div>
+        <div class="toolbar" style="margin-top:10px;margin-bottom:0">
+          <button type="button" onclick="wgSavePeer()">保存节点并应用</button>
+          <button type="button" class="secondary" onclick="wgResetPeer()">清空表单</button>
+        </div>
+        <div class="muted" style="margin-top:8px">若只改节点且接口正在运行，会自动用 <code>wg setconf</code> 热更新（现有 VPN 连接不中断）；改了监听端口/地址等会自动重启接口，失败自动回滚。</div>
+      </div>
+      <div class="fcard" style="margin-bottom:0">
+        <h3>现有节点与握手状态 <span class="muted" id="wg-p-count"></span></h3>
+        <div class="table-wrap">
+          <table class="ftable">
+            <thead><tr><th>状态</th><th>名称</th><th>公钥</th><th>AllowedIPs</th><th>最近握手</th><th>收 / 发流量</th><th>操作</th></tr></thead>
+            <tbody id="wg-prows"><tr><td colspan="7">加载中…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="muted" style="margin-top:8px">3 分钟内有握手视为在线。流量为该接口启动以来累计。点「配置」可导出客户端 .conf（导入 WireGuard App 即可用）。</div>
+      </div>
+    </div>
+    <div class="fcard" id="wg-cc-card" style="display:none;margin-top:14px">
+      <h3 id="wg-cc-title">客户端配置文件</h3>
+      <div class="frow"><label>Endpoint</label><input id="wg-cc-ep" oninput="wgSyncCcEndpoint(this.value)"><span class="muted">在这里改域名/IP 会同步替换下方 Endpoint</span></div>
+      <textarea class="code" id="wg-cc-text" style="min-height:230px"></textarea>
+      <div class="toolbar" style="margin-top:8px;margin-bottom:0">
+        <button type="button" onclick="wgCopyText(gv('wg-cc-text'),'客户端配置')">复制配置文本</button>
+        <button type="button" class="secondary" onclick="wgDownloadCc()">下载 .conf 文件</button>
+        <button type="button" class="secondary" onclick="document.getElementById('wg-cc-card').style.display='none'">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="wsp-cfg" style="display:none">
+    <div class="fcard">
+      <h3>wg-quick 接口配置</h3>
+      <div class="fgrid" style="margin-bottom:6px">
+        <div class="frow"><label>Address</label><input id="wg-c-addr" placeholder="10.0.0.1/24"></div>
+        <div class="frow"><label>ListenPort</label><input id="wg-c-port" type="number" min="1" max="65535" placeholder="51820"></div>
+        <div class="frow"><label>PrivateKey</label><input id="wg-c-priv"><button type="button" class="small secondary" onclick="wgGenSrvKey()">重新生成</button></div>
+        <div class="frow"><label>DNS</label><input id="wg-c-dns" placeholder="可选，如 223.5.5.5"></div>
+        <div class="frow"><label>MTU</label><input id="wg-c-mtu" placeholder="留空自动（一般 1420）"></div>
+        <div class="frow"><label>Table</label><input id="wg-c-table" placeholder="留空默认 auto"></div>
+      </div>
+      <div class="frow"><label>PostUp</label><input id="wg-c-postup" placeholder="iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE"></div>
+      <div class="frow"><label>PostDown</label><input id="wg-c-postdown" placeholder="iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE"></div>
+      <div class="toolbar" style="margin-bottom:12px">
+        <button type="button" class="small secondary" onclick="wgFillNatTpl()">填入推荐 NAT 转发规则</button>
+        <button type="button" class="small secondary" onclick="wgEnableForward()">开启内核 IPv4 转发</button>
+        <span class="muted">%i 会自动替换为接口名（如 wg0）</span>
+      </div>
+      <div class="toolbar" style="margin-bottom:0">
+        <button type="button" onclick="wgSaveServer(false,false)">保存并应用</button>
+        <button type="button" class="secondary" onclick="wgSaveServer(false,true)">语法预检（不影响线上）</button>
+        <button type="button" class="secondary" onclick="wgLoad(true)">重新加载</button>
+        <span class="muted">保存自动 wg-quick strip 校验并备份；启动失败自动回滚。</span>
+      </div>
+      <details class="rawbox">
+        <summary>高级：直接编辑 .conf 原始内容</summary>
+        <textarea class="code" id="wg-c-raw"></textarea>
+        <div class="toolbar" style="margin-top:8px;margin-bottom:0">
+          <button type="button" class="small" onclick="wgSaveServer(true,false)">保存原始配置并应用</button>
+          <button type="button" class="small secondary" onclick="wgSaveServer(true,true)">仅预检原始配置</button>
+        </div>
+      </details>
+      <details class="rawbox" ontoggle="if(this.open)wgLoadLog()">
+        <summary>查看 WireGuard 运行日志（点击展开自动刷新）</summary>
+        <pre class="logbox" id="wg-log">加载中…</pre>
+      </details>
+    </div>
+  </div>
+</main>
+<main id="view-fs" style="display:none">
+  <div class="fs-bar">
+    <select id="fs-root" title="快捷位置" onchange="if(this.value)fsLoad(this.value)"></select>
+    <input type="text" id="fs-path" style="min-width:220px;flex:1" placeholder="输入绝对路径后回车" onkeydown="if(event.key==='Enter')fsLoad(gv('fs-path'))">
+    <button class="small" onclick="fsLoad(gv('fs-path'))">前往</button>
+    <button class="secondary small" onclick="fsUp()">上一级</button>
+    <button class="secondary small" onclick="fsLoad(fsState.path,true)">刷新</button>
+    <select id="fs-sort" onchange="fsLoad(fsState.path)" title="排序字段">
+      <option value="name">名称</option><option value="size">大小</option><option value="mtime">修改时间</option><option value="type">类型</option>
+    </select>
+    <button class="secondary small" id="fs-order-btn" onclick="fsToggleOrder()" title="升序/降序">升序</button>
+    <select id="fs-folders" onchange="fsLoad(fsState.path)" title="文件夹位置">
+      <option value="top">文件夹置顶</option><option value="inplace">混合排序</option><option value="bottom">文件夹置底</option>
+    </select>
+    <label><input type="checkbox" id="fs-dot"> 显示隐藏文件</label>
+    <button class="secondary small" id="fs-view-btn" onclick="fsToggleView()">图标视图</button>
+  </div>
+  <div class="fs-bar">
+    <input type="text" id="fs-filter" style="width:180px" placeholder="过滤当前目录..." oninput="fsFilter()">
+    <input type="text" id="fs-query" style="width:180px" placeholder="递归搜索文件名..." onkeydown="if(event.key==='Enter')fsSearch()">
+    <button class="small" onclick="fsSearch()">搜索</button>
+    <button class="secondary small" onclick="fsClearSearch()">退出搜索</button>
+    <span style="flex:1"></span>
+    <button class="small" onclick="fsNewFile()">新建文本文件</button>
+    <button class="secondary small" onclick="fsSelectAll(true)">全选</button>
+    <button class="secondary small" onclick="fsSelectAll(false)">取消选择</button>
+    <button class="small" onclick="fsZipSelected()">下载选中 (ZIP)</button>
+    <button class="secondary small" onclick="fsZipCurrent()">打包当前目录</button>
+  </div>
+  <div class="fs-layout">
+    <div class="fs-sidebar"><div class="fs-tree-item" onclick="fsLoad(fsState.root)">快捷位置</div><div id="fs-tree"></div></div>
+    <div class="fs-main">
+      <div class="fs-crumb" id="fs-crumb"><span class="muted">加载中...</span></div>
+      <div id="fs-content"><div class="fs-empty">加载中...</div></div>
+      <div class="fs-status" id="fs-status"><span></span><span></span></div>
+    </div>
+  </div>
+</main>
+<div id="fs-preview" class="fs-modal" style="display:none" onclick="if(event.target===this)fsClosePreview()">
+  <div class="fs-modal-box">
+    <div class="fs-modal-head">
+      <span id="fs-prev-title">预览</span>
+      <span>
+        <button class="secondary small" onclick="fsPrevFile(-1)">上一个</button>
+        <button class="secondary small" onclick="fsPrevFile(1)">下一个</button>
+        <button class="small" id="fs-prev-edit" style="display:none" onclick="fsEdit(fsState.previewPath)">编辑</button>
+        <button class="small" onclick="fsDownloadRaw(fsState.previewPath,true)">下载</button>
+        <button class="secondary small" onclick="fsClosePreview()">关闭</button>
+      </span>
+    </div>
+    <div class="fs-modal-body" id="fs-prev-body"></div>
+  </div>
+</div>
+<div id="fs-editor" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseEditor()">
+  <div class="fs-modal-box">
+    <div class="fs-modal-head">
+      <span id="fs-ed-title">编辑文件</span>
+      <span>
+        <button class="small" onclick="fsSaveEditor()">保存 (Ctrl+S)</button>
+        <button class="secondary small" onclick="fsCloseEditor()">关闭</button>
+      </span>
+    </div>
+    <div class="fs-modal-body" style="display:block">
+      <textarea id="fs-ed-text" class="fs-editor-area" spellcheck="false" oninput="fsEditorDirty()"></textarea>
+    </div>
+    <div class="fs-editor-foot">
+      <span id="fs-ed-path"></span>
+      <span id="fs-ed-info"></span>
+    </div>
+  </div>
+</div>
+<div id="fs-new-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseNew()">
+  <div class="fs-new-box">
+    <h3>新建文本文件</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">当前目录：<span id="fs-new-dir"></span></div>
+    <input type="text" id="fs-new-name" placeholder="文件名，如 note.txt / config.yaml" onkeydown="if(event.key==='Enter')fsCreateFile()">
+    <textarea id="fs-new-text" placeholder="初始内容（可选）" spellcheck="false"></textarea>
+    <div class="fs-new-actions">
+      <button class="secondary small" onclick="fsCloseNew()">取消</button>
+      <button class="small" onclick="fsCreateFile()">创建</button>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script>
+let DATA=null, expanded=new Set(), editing=false, editingMac=null;
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function fmt(ts){if(!ts)return '-';const d=new Date(ts*1000);const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`}
+function dur(sec){if(sec<0)sec=0;const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60),s=Math.floor(sec%60);if(d>0)return `${d}天${h}小时`;if(h>0)return `${h}小时${m}分`;if(m>0)return `${m}分${s}秒`;return `${s}秒`}
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800)}
+async function refresh(){
+  try{
+    const r=await fetch('/api/devices');const d=await r.json();
+    DATA=d;
+    const on=d.devices.filter(x=>x.online).length;
+    document.getElementById('b-online').textContent='在线 '+on;
+    document.getElementById('b-total').textContent='共 '+d.devices.length;
+    document.getElementById('b-scan').textContent=d.scanning?'扫描中…':'空闲';
+    document.getElementById('b-scan').className='badge '+(d.scanning?'scan':'');
+    document.getElementById('b-last').textContent='最后扫描 '+fmt(d.last_scan);
+    document.getElementById('meta').textContent=`网段 ${d.subnet}.0/24 · 间隔 ${d.interval}s · 连续4轮未见判离线`;
+    if(!editing) render();
+  }catch(e){console.error(e)}
+}
+function render(){
+  if(!DATA)return;
+  const f=document.getElementById('filter').value, q=document.getElementById('q').value.trim().toLowerCase();
+  const now=Math.floor(Date.now()/1000);
+  let devs=DATA.devices.slice().sort((a,b)=>{
+    if(a.online!==b.online)return a.online?-1:1;
+    return a.ip.split('.').map(Number).reduce((acc,n,i)=>acc+n*Math.pow(256,3-i),0)-b.ip.split('.').map(Number).reduce((acc,n,i)=>acc+n*Math.pow(256,3-i),0);
+  });
+  let html='';
+  for(const d of devs){
+    if(f==='online'&&!d.online)continue;
+    if(f==='offline'&&d.online)continue;
+    if(q&&!(d.name||'').toLowerCase().includes(q)&&!d.ip.includes(q)&&!d.mac.includes(q))continue;
+    const isOpen=d.online;
+    const tLabel=isOpen?`<span class="muted">本次已在线</span> ${dur(now-d.current_start)}`:(d.last_offline?`<span class="muted">已离线</span> ${dur(now-d.last_offline)}`:'-');
+    const label=d.name?esc(d.name):`<span class="muted">${esc(d.vendor)}</span>`;
+    html+=`<tr class="${isOpen?'':'offline'}">
+      <td><span class="dot ${isOpen?'on':'off'}"></span>${isOpen?'在线':'离线'}</td>
+      <td><div class="name-cell">
+        <input id="in-${esc(d.mac)}" value="${esc(d.name)}" placeholder="${esc(d.vendor)}" data-mac="${esc(d.mac)}" onfocus="editing=true;editingMac='${esc(d.mac)}'" onblur="setTimeout(()=>{editing=false},150)" onkeydown="if(event.key==='Enter')saveName('${esc(d.mac)}')">
+        <button class="small secondary" onclick="saveName('${esc(d.mac)}')">保存</button>
+        ${d.is_self?'<span class="tag self">本机</span>':''}
+      </div></td>
+      <td>${esc(d.ip)}</td>
+      <td class="muted">${esc(d.mac)}</td>
+      <td class="muted">${esc(d.vendor)}</td>
+      <td>${isOpen?fmt(d.current_start):'-'}</td>
+      <td>${d.last_offline?fmt(d.last_offline):'-'}</td>
+      <td>${tLabel}</td>
+      <td><button class="small secondary" onclick="toggleHist('${esc(d.mac)}')">${expanded.has(d.mac)?'收起':'历史('+d.history.length+')'}</button> <button class="small secondary" title="为该内网设备添加 FRP 穿透规则" onclick="quickFrp('${esc(d.ip)}')">穿透</button></td>
+    </tr>`;
+    if(expanded.has(d.mac)){
+      const h=d.history.slice().reverse();
+      let hh='';
+      for(const s of h){
+        const end=s.end?fmt(s.end):'至今在线';
+        const dsec=(s.end||now)-s.start;
+        hh+=`<tr><td>${fmt(s.start)}</td><td>${end}</td><td>${dur(dsec)}</td><td>${esc(s.ip)}</td></tr>`;
+      }
+      html+=`<tr><td colspan="9" class="hist-box"><div class="muted" style="margin-bottom:6px">上线 / 下线历史（最近 ${h.length} 条，最多保留 200 条）</div><table><thead><tr><th>上线时间</th><th>下线时间</th><th>持续时长</th><th>当时 IP</th></tr></thead><tbody>${hh||'<tr><td colspan="4">暂无记录</td></tr>'}</tbody></table></td></tr>`;
+    }
+  }
+  if(!html)html='<tr><td colspan="9" style="text-align:center;padding:30px" class="muted">没有匹配的设备</td></tr>';
+  document.getElementById('rows').innerHTML=html;
+}
+function toggleHist(mac){if(expanded.has(mac))expanded.delete(mac);else expanded.add(mac);render()}
+async function saveName(mac){
+  const inp=document.getElementById('in-'+mac);if(!inp)return;
+  const name=inp.value.trim();
+  const r=await fetch('/api/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac,name})});
+  const j=await r.json();
+  if(j.ok){editing=false;toast('名称已保存');await refresh();}else toast('保存失败');
+}
+async function triggerScan(){
+  await fetch('/api/scan',{method:'POST'});toast('已触发扫描，稍后刷新查看');
+  setTimeout(refresh,500);setTimeout(refresh,6000);setTimeout(refresh,12000);
+}
+refresh();
+setInterval(()=>{if(document.getElementById('auto').checked)refresh()},10000);
+</script>
+<script>
+let frpData=null, frpStatus=null, curTab='sys';
+function gv(id){return document.getElementById(id).value}
+function sv(id,v){document.getElementById(id).value=(v===undefined||v===null?'':v)}
+function switchTab(t){
+  curTab=t;
+  document.getElementById('view-sys').style.display=t==='sys'?'':'none';
+  document.getElementById('view-devices').style.display=t==='dev'?'':'none';
+  document.getElementById('view-frp').style.display=t==='frp'?'':'none';
+  document.getElementById('view-wg').style.display=t==='wg'?'':'none';
+  document.getElementById('view-fs').style.display=t==='fs'?'':'none';
+  document.getElementById('tab-btn-sys').className='tab'+(t==='sys'?' active':'');
+  document.getElementById('tab-btn-dev').className='tab'+(t==='dev'?' active':'');
+  document.getElementById('tab-btn-frp').className='tab'+(t==='frp'?' active':'');
+  document.getElementById('tab-btn-wg').className='tab'+(t==='wg'?' active':'');
+  document.getElementById('tab-btn-fs').className='tab'+(t==='fs'?' active':'');
+  if(t==='sys'){sysLoad(false)}
+  if(t==='frp'){frpReloadOverview();frpLoadStatus(true)}
+  if(t==='wg'){wgLoad(true)}
+  if(t==='fs'){fsInit()}
+}
+function switchFrpSub(s){
+  for(const k of ['ov','srv','cli']){
+    document.getElementById('sp-'+k).style.display=k===s?'':'none';
+    document.getElementById('sub-btn-'+k).className=k===s?'active':'';
+  }
+}
+function frpBanner(msg,kind){
+  const b=document.getElementById('frp-banner');
+  b.className='fbanner '+(kind||'');
+  b.style.display=msg?'block':'none';
+  b.textContent=msg||'';
+  if(msg)toast(String(msg).split('\n')[0].slice(0,60));
+}
+async function frpApi(url,method,payload){
+  const opt={method:method||'GET',headers:{'Content-Type':'application/json'}};
+  if(payload!==undefined)opt.body=JSON.stringify(payload);
+  const r=await fetch(url,opt);
+  return await r.json();
+}
+function fmtBytes(n){
+  n=Number(n||0);
+  if(n>=1073741824)return (n/1073741824).toFixed(2)+' GB';
+  if(n>=1048576)return (n/1048576).toFixed(1)+' MB';
+  if(n>=1024)return (n/1024).toFixed(1)+' KB';
+  return n+' B';
+}
+function frpTypeChange(){
+  const t=gv('frp-p-type');
+  document.getElementById('frp-p-rprow').style.display=(t==='tcp'||t==='udp')?'':'none';
+  document.getElementById('frp-p-hrows').style.display=(t==='http'||t==='https')?'':'none';
+}
+function setLPort(p){sv('frp-p-lport',p)}
+function frpResetProxyForm(){
+  sv('frp-p-old','');sv('frp-p-name','');sv('frp-p-type','tcp');sv('frp-p-ip','127.0.0.1');
+  sv('frp-p-lport','');sv('frp-p-rport','');sv('frp-p-sub','');sv('frp-p-dom','');
+  document.getElementById('frp-p-title').textContent='添加穿透隧道';
+  frpTypeChange();
+}
+function fillLanPick(){
+  const sel=document.getElementById('frp-p-pick');
+  const cur=sel.value;
+  let opts='<option value="">选择扫描到的设备…</option>';
+  if(DATA&&DATA.devices){
+    const list=DATA.devices.filter(d=>d.online).sort((a,b)=>a.ip.localeCompare(b.ip));
+    for(const d of list){
+      opts+=`<option value="${esc(d.ip)}">${esc(d.name||d.vendor)} (${esc(d.ip)})</option>`;
+    }
+  }
+  sel.innerHTML=opts;
+  sel.value=cur;
+}
+async function frpReloadOverview(){
+  try{
+    const j=await frpApi('/api/frp/overview');
+    if(!j.ok){frpBanner(j.error||'加载失败','err');return}
+    frpData=j;
+    const s=j.frps,c=j.frpc;
+    sv('frp-s-bport',s.bindPort);sv('frp-s-token',s.token);sv('frp-s-waddr',s.webAddr);sv('frp-s-wport',s.webPort);
+    sv('frp-s-wuser',s.webUser);sv('frp-s-wpass',s.webPassword);sv('frp-s-aports',s.allowPorts);
+    sv('frp-s-lvl',s.logLevel||'info');sv('frp-s-lto',s.logTo);sv('frp-s-raw',s.raw);
+    sv('frp-c-saddr',c.serverAddr);sv('frp-c-sport',c.serverPort);sv('frp-c-token',c.token);sv('frp-c-raw',c.raw);
+    document.getElementById('frp-s-meta').textContent=`版本 ${s.version||'?'} · 监听 ${s.bindPort} · 开机自启 ${s.enabled?'已开启':'未开启'} · 配置 ${s.configPath}`;
+    const cnote=!c.installed?' · 未找到 frpc 二进制！':(!c.serviceExists?' · 缺少 frpc.service！':'');
+    document.getElementById('frp-c-meta').textContent=`版本 ${c.version||'-'} · 连接 ${c.serverAddr||'-'}:${c.serverPort} · 开机自启 ${c.enabled?'已开启':'未开启'}${cnote}`;
+    document.getElementById('frp-c-enable-btn').textContent=c.enabled?'关闭开机自启':'开启开机自启';
+    document.getElementById('frp-s-state').className='pill '+(s.active?'ok':'');
+    document.getElementById('frp-s-state').textContent=s.active?'运行中':'已停止';
+    document.getElementById('frp-c-state').className='pill '+(c.active?'ok':'');
+    document.getElementById('frp-c-state').textContent=c.active?'运行中':'已停止';
+    renderProxies(c.proxies||[]);
+    fillLanPick();
+  }catch(e){frpBanner('读取 FRP 配置失败: '+e,'err')}
+}
+function renderProxies(list){
+  document.getElementById('frp-p-count').textContent=`（共 ${list.length} 条）`;
+  let h='';
+  for(const p of list){
+    const local=`${esc(p.localIP)}${p.localPort?':'+esc(p.localPort):''}`;
+    const remote=p.type==='http'||p.type==='https'?esc([p.subdomain?('子域:'+p.subdomain):'',p.customDomains||''].filter(Boolean).join(' ')||'-'):esc(p.remotePort||'-');
+    let act='';
+    if(p.hasPlugin){
+      act=`<span class="muted">含插件配置，请用下方原始 TOML 编辑</span> <button class="small danger-btn" onclick="frpDeleteProxy('${esc(p.name)}')">删除</button>`;
+    }else{
+      act=`<button class="small secondary" onclick="frpEditProxy('${esc(p.name)}')">编辑</button> <button class="small danger-btn" onclick="frpDeleteProxy('${esc(p.name)}')">删除</button>`;
+    }
+    h+=`<tr><td>${esc(p.name)}</td><td>${esc(p.type)}</td><td>${local}</td><td>${remote}</td><td>${act}</td></tr>`;
+  }
+  document.getElementById('frp-prows').innerHTML=h||'<tr><td colspan="5" class="muted">暂无隧道，左侧添加第一条穿透规则</td></tr>';
+}
+async function frpLoadStatus(full){
+  try{
+    const j=await frpApi('/api/frp/status');
+    if(!j.ok)return;
+    frpStatus=j;
+    document.getElementById('frp-s-state').className='pill '+(j.frpsActive?'ok':'');
+    document.getElementById('frp-s-state').textContent=j.frpsActive?'运行中':'已停止';
+    document.getElementById('frp-c-state').className='pill '+(j.frpcActive?'ok':'');
+    document.getElementById('frp-c-state').textContent=j.frpcActive?'运行中':'已停止';
+    if(j.dashOk&&j.serverInfo){
+      const si=j.serverInfo;
+      const onN=j.tunnels.filter(t=>t.status==='online').length;
+      document.getElementById('frp-sinfo').innerHTML=`服务端 v${esc(si.version||'?')} · bindPort ${esc(si.bindPort||0)} · 在线客户端 <b>${esc(si.clientCounts||0)}</b> 个 · 当前活动连接 ${esc(si.curConns||0)} · 隧道在线 <b>${onN}</b> / ${j.tunnels.length}`;
+    }else{
+      document.getElementById('frp-sinfo').innerHTML=`<span style="color:#b91c1c">${esc(j.dashError||'Dashboard 不可用')}</span>`;
+    }
+    const ts=j.tunnels.slice().sort((a,b)=>(a.status==='online'&&b.status!=='online')?-1:((a.status!=='online'&&b.status==='online')?1:a.name.localeCompare(b.name)));
+    document.getElementById('frp-t-count').textContent=`（在线 ${ts.filter(t=>t.status==='online').length} / 共 ${ts.length}）`;
+    let h='';
+    for(const t of ts){
+      const on=t.status==='online';
+      const local=`${esc(t.localIP)}${t.localPort?':'+esc(t.localPort):''}`;
+      const remote=t.type==='http'||t.type==='https'?esc([t.subdomain?('子域:'+t.subdomain):'',t.customDomains||''].filter(Boolean).join(' ')||'-'):esc(t.remotePort||'-');
+      h+=`<tr><td><span class="pill ${on?'ok':''}">${on?'在线':'离线'}</span></td><td>${esc(t.name)}</td><td>${esc(t.type)}${t.pluginType?'<span class="tag">'+esc(t.pluginType)+'</span>':''}</td><td>${local}</td><td>${remote}</td><td>${esc(t.curConns)}</td><td>${fmtBytes(t.in)} / ${fmtBytes(t.out)}</td><td class="muted">${esc(t.lastStart||'-')}</td></tr>`;
+    }
+    document.getElementById('frp-trows').innerHTML=h||'<tr><td colspan="8" class="muted">当前没有已连接的 frpc 隧道</td></tr>';
+    if(full){
+      document.getElementById('frp-slog').textContent=j.frpsLog||'-';
+      document.getElementById('frp-clog').textContent=j.frpcLog||'-';
+    }
+  }catch(e){}
+}
+async function frpSvc(which,action){
+  if(action==='stop'||action==='restart'){
+    if(!confirm(`确定要 ${action==='stop'?'停止':'重启'} ${which} 吗？正在使用该服务穿透的连接会中断。`))return;
+  }
+  const j=await frpApi('/api/frp/service','POST',{which,action});
+  if(j.ok){frpBanner(j.message,'ok');await frpReloadOverview();await frpLoadStatus(false)}
+  else frpBanner(j.error||'操作失败','err');
+}
+async function frpToggleEnable(which){
+  if(!frpData)return;
+  const cur=which==='frpc'?frpData.frpc.enabled:frpData.frps.enabled;
+  await frpSvc(which,cur?'disable':'enable');
+}
+async function frpSaveServer(rawMode,dryRun){
+  if(!rawMode&&!dryRun){
+    if(!confirm('保存后将校验配置并重启 frps 服务端（现有连接会短暂重连）。确定继续？'))return;
+  }
+  const body=rawMode?{mode:'raw',raw:gv('frp-s-raw'),dryRun}:{mode:'form',bindPort:Number(gv('frp-s-bport')),token:gv('frp-s-token'),webAddr:gv('frp-s-waddr'),webPort:Number(gv('frp-s-wport')||0),webUser:gv('frp-s-wuser'),webPassword:gv('frp-s-wpass'),allowPorts:gv('frp-s-aports'),logLevel:gv('frp-s-lvl'),logTo:gv('frp-s-lto'),dryRun};
+  frpBanner('正在校验并应用…','');
+  const j=await frpApi('/api/frp/server/save','POST',body);
+  frpBanner(j.ok?(j.message||'已保存'):(j.error||'保存失败'),j.ok?'ok':'err');
+  if(!dryRun)await frpReloadOverview();
+  await frpLoadStatus(true);
+}
+function frpFillLocalFrps(){
+  if(!frpData)return;
+  sv('frp-c-saddr','127.0.0.1');sv('frp-c-sport',frpData.frps.bindPort);sv('frp-c-token',frpData.frps.token);
+  toast('已填入本机 frps 参数，点保存基础设置生效');
+}
+async function frpSaveClientBase(restart){
+  if(restart&&!confirm('保存并重启 frpc？'))return;
+  const body={mode:'base',serverAddr:gv('frp-c-saddr').trim(),serverPort:Number(gv('frp-c-sport')||7000),token:gv('frp-c-token'),restart};
+  const j=await frpApi('/api/frp/client/save','POST',body);
+  frpBanner(j.ok?j.message:(j.error||'保存失败'),j.ok?'ok':'err');
+  if(j.ok){await frpReloadOverview();await frpLoadStatus(true)}
+}
+async function frpSaveProxy(){
+  const name=gv('frp-p-name').trim();
+  if(!name){toast('请填写隧道名称');return}
+  const body={
+    name,oldName:gv('frp-p-old'),type:gv('frp-p-type'),localIP:gv('frp-p-ip').trim()||'127.0.0.1',
+    localPort:Number(gv('frp-p-lport')||0),remotePort:Number(gv('frp-p-rport')||0),
+    subdomain:gv('frp-p-sub').trim(),customDomains:gv('frp-p-dom').trim(),
+    restart:document.getElementById('frp-c-autorestart').checked
+  };
+  const j=await frpApi('/api/frp/client/proxy','POST',body);
+  frpBanner(j.ok?j.message:(j.error||'保存失败'),j.ok?'ok':'err');
+  if(j.ok){frpResetProxyForm();await frpReloadOverview();await frpLoadStatus(true)}
+}
+function frpEditProxy(name){
+  if(!frpData)return;
+  const p=(frpData.frpc.proxies||[]).find(x=>x.name===name);
+  if(!p)return;
+  sv('frp-p-old',p.name);sv('frp-p-name',p.name);sv('frp-p-type',p.type||'tcp');
+  sv('frp-p-ip',p.localIP||'127.0.0.1');sv('frp-p-lport',p.localPort||'');sv('frp-p-rport',p.remotePort||'');
+  sv('frp-p-sub',p.subdomain||'');sv('frp-p-dom',p.customDomains||'');
+  document.getElementById('frp-p-title').textContent='编辑穿透隧道：'+p.name;
+  frpTypeChange();
+  document.getElementById('frp-p-name').focus();
+}
+async function frpDeleteProxy(name){
+  if(!confirm(`确定删除隧道「${name}」吗？`))return;
+  const j=await frpApi('/api/frp/client/proxy/delete','POST',{name,restart:document.getElementById('frp-c-autorestart').checked});
+  frpBanner(j.ok?j.message:(j.error||'删除失败'),j.ok?'ok':'err');
+  if(j.ok){await frpReloadOverview();await frpLoadStatus(true)}
+}
+async function frpSaveClientRaw(apply){
+  if(apply&&!confirm('保存原始 frpc.toml 并重启 frpc（若 frpc 正在运行）？'))return;
+  const j=await frpApi('/api/frp/client/save','POST',{mode:'raw',raw:gv('frp-c-raw'),restart:apply,dryRun:!apply});
+  frpBanner(j.ok?j.message:(j.error||'操作失败'),j.ok?'ok':'err');
+  if(apply){await frpReloadOverview();await frpLoadStatus(true)}
+}
+function quickFrp(ip){
+  switchTab('frp');
+  switchFrpSub('cli');
+  const last=ip.split('.').pop()||'dev';
+  frpResetProxyForm();
+  sv('frp-p-ip',ip);
+  sv('frp-p-name','dev-'+last);
+  document.getElementById('frp-p-lport').focus();
+  frpBanner(`已为内网设备 ${ip} 预填穿透规则。请选择目标设备上的本地端口（如 SSH 22 / SMB 445）和远端端口后点击「保存隧道规则」，再点上方「启动」运行 frpc。`,'');
+}
+setInterval(()=>{if(curTab==='frp'){frpLoadStatus(false);fillLanPick()}},10000);
+
+// ---------------- WireGuard Tab ----------------
+let wgData=null, wgIface='wg0', wgFocusInput=false;
+function wgBanner(msg,kind){
+  const b=document.getElementById('wg-banner');
+  b.className='fbanner '+(kind||'');
+  b.style.display=msg?'block':'none';
+  b.textContent=msg||'';
+  if(msg)toast(String(msg).split('\n')[0].slice(0,60));
+}
+async function wgApi(url,method,payload){
+  const opt={method:method||'GET',headers:{'Content-Type':'application/json'}};
+  if(payload!==undefined)opt.body=JSON.stringify(payload);
+  const r=await fetch(url,opt);
+  return await r.json();
+}
+async function wgCopyText(txt,label){
+  if(!txt){toast('内容为空');return}
+  try{
+    await navigator.clipboard.writeText(txt);
+    toast((label||'内容')+'已复制');
+  }catch(e){
+    const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();
+    try{document.execCommand('copy');toast((label||'内容')+'已复制')}catch(_){toast('复制失败，请手动选中复制')}
+    document.body.removeChild(ta);
+  }
+}
+function switchWgSub(s){
+  for(const k of ['ov','cfg']){
+    document.getElementById('wsp-'+k).style.display=k===s?'':'none';
+    document.getElementById('wsub-'+k).className=k===s?'active':'';
+  }
+  if(s==='cfg')wgLoadLog();
+}
+async function wgLoad(forceForm){
+  try{
+    const j=await wgApi('/api/wg/overview?iface='+encodeURIComponent(wgIface));
+    if(!j.ok){wgBanner(j.error||'加载 WireGuard 失败','err');return}
+    wgData=j;
+    const sel=document.getElementById('wg-iface-sel');
+    const cur=wgIface;
+    let selOpts=(j.confs||[]).map(c=>`<option value="${esc(c)}">${esc(c)}.conf</option>`).join('');
+    if(!(j.confs||[]).includes(cur))selOpts+=`<option value="${esc(cur)}">${esc(cur)}.conf（新建未保存）</option>`;
+    sel.innerHTML=selOpts;
+    sel.value=cur;
+    document.getElementById('wg-state-pill').className='pill '+(j.active?'ok':'');
+    document.getElementById('wg-state-pill').textContent=j.active?'运行中':'未运行';
+    document.getElementById('wg-fw-pill').className='pill '+(j.ipForward?'ok':'bad');
+    document.getElementById('wg-fw-pill').textContent='内核转发 '+(j.ipForward?'已开启':'未开启');
+    document.getElementById('wg-up-addr').textContent=j.ifaceUp?`内核接口 ${wgIface} 已启动（监听端口 ${j.livePort||'-'}）`:`内核接口 ${wgIface} 未启动`;
+    document.getElementById('wg-meta').textContent=`配置文件 ${j.configPath} · 开机自启 ${j.enabled?'已开启':'未开启'} · wireguard-tools ${j.wgVersion||'-'} · 出网网卡 ${j.defaultRouteIface}`;
+    document.getElementById('wg-srv-pub').textContent=j.serverPubKey||'-';
+    document.getElementById('wg-enable-btn').textContent=j.enabled?'关闭开机自启':'开启开机自启';
+
+    // Only overwrite form inputs on explicit load/tab switch or when not focused
+    const activeEl=document.activeElement;
+    const formIds=['wg-c-addr','wg-c-port','wg-c-priv','wg-c-dns','wg-c-mtu','wg-c-table','wg-c-postup','wg-c-postdown','wg-c-raw'];
+    const formFocused=activeEl&&formIds.includes(activeEl.id);
+    if(forceForm||!formFocused){
+      sv('wg-c-addr',j.address);sv('wg-c-port',j.listenPort);sv('wg-c-priv',j.privateKey);
+      sv('wg-c-dns',j.dns);sv('wg-c-mtu',j.mtu);sv('wg-c-table',j.table);
+      sv('wg-c-postup',j.postUp);sv('wg-c-postdown',j.postDown);sv('wg-c-raw',j.raw);
+    }
+    if(j.autoCreated)wgBanner(`接口 ${wgIface} 还没有配置文件，下方已预填好新密钥、端口和 NAT 规则，确认后点「保存并应用」即可一键启用。`,'');
+    renderWgPeers();
+  }catch(e){wgBanner('读取 WireGuard 配置失败: '+e,'err')}
+}
+function renderWgPeers(){
+  if(!wgData)return;
+  const list=wgData.peers||[];
+  document.getElementById('wg-p-count').textContent=`（共 ${list.length} 个节点）`;
+  const now=Math.floor(Date.now()/1000);
+  let h='';
+  for(const p of list){
+    const pkShort=p.publicKey.slice(0,8)+'…'+p.publicKey.slice(-6);
+    const hsTxt=p.handshake>0?`${fmt(p.handshake)}<br><span class="muted">${dur(now-p.handshake)}前</span>`:'<span class="muted">从未握手</span>';
+    h+=`<tr>
+      <td><span class="pill ${p.online?'ok':''}">${p.online?'在线':'未连接'}</span></td>
+      <td>${esc(p.name||'<未命名>')}</td>
+      <td class="muted" title="${esc(p.publicKey)}">${esc(pkShort)}</td>
+      <td>${esc(p.allowedIPs)}${p.keepalive&&p.keepalive!=='off'?'<br><span class="muted">KA '+esc(p.keepalive)+'</span>':''}</td>
+      <td>${hsTxt}</td>
+      <td>↓ ${fmtBytes(p.rx)}<br>↑ ${fmtBytes(p.tx)}</td>
+      <td style="white-space:normal">
+        <button type="button" class="small secondary" onclick="wgExportPeer('${esc(p.publicKey)}')">配置</button>
+        <button type="button" class="small secondary" onclick="wgEditPeer('${esc(p.publicKey)}')">编辑</button>
+        <button type="button" class="small danger-btn" onclick="wgDeletePeer('${esc(p.publicKey)}')">删除</button>
+      </td>
+    </tr>`;
+    if(p.endpoint)h+=`<tr style="background:#f8fafc"><td></td><td colspan="6" class="muted">对端地址 Endpoint: ${esc(p.endpoint)}${p.presharedKey?' · 已启用 PSK 加密增强':''}</td></tr>`;
+  }
+  document.getElementById('wg-prows').innerHTML=h||'<tr><td colspan="7" class="muted" style="text-align:center;padding:20px">暂无节点，左侧一键生成密钥添加第一个客户端</td></tr>';
+}
+function wgSwitchIface(){
+  wgIface=gv('wg-iface-sel').value;
+  wgResetPeer();
+  wgLoad(true);
+}
+function wgNewIface(){
+  const name=prompt('输入新接口名（如 wg1，仅字母数字-_，不超过15字符）:','wg1');
+  if(!name)return;
+  const t=name.trim();
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$/.test(t)){toast('接口名格式不合法');return}
+  wgIface=t;
+  wgResetPeer();
+  wgLoad(true);
+}
+async function wgSvc(action){
+  if(!wgData)return;
+  if((action==='stop'||action==='restart')&&!confirm(`确定要 ${action==='stop'?'停止':'重启'} WireGuard 接口 ${wgIface} 吗？通过该隧道连接的设备会短暂断线。`))return;
+  const j=await wgApi('/api/wg/service','POST',{iface:wgIface,action});
+  wgBanner(j.ok?j.message:(j.error||'操作失败'),j.ok?'ok':'err');
+  await wgLoad(true);
+}
+async function wgToggleEnable(){
+  if(!wgData)return;
+  await wgSvc(wgData.enabled?'disable':'enable');
+}
+async function wgGenForPeer(){
+  const j=await wgApi('/api/wg/genkey','POST',{psk:document.getElementById('wg-p-genpsk').checked});
+  if(!j.ok){toast(j.error||'生成失败');return}
+  sv('wg-p-priv',j.privateKey);sv('wg-p-pub',j.publicKey);
+  wgData._pendingPsk=j.psk||'';
+  if(!gv('wg-p-ips').trim()&&wgData.suggestIP)sv('wg-p-ips',wgData.suggestIP);
+  toast('已生成客户端密钥对，填名称后点保存');
+}
+function wgTogglePrivVis(){
+  const el=document.getElementById('wg-p-priv');
+  el.type=el.type==='password'?'text':'password';
+}
+async function wgSavePeer(){
+  const pub=gv('wg-p-pub').trim();
+  const priv=gv('wg-p-priv').trim();
+  if(!pub&&!priv){toast('请填写公钥或点「一键生成客户端密钥对」');return}
+  if(!wgData)return;
+  let psk=wgData._pendingPsk||'';
+  // preserve existing PSK if editing an existing peer and not generating new one
+  const oldPub=gv('wg-p-oldpub').trim();
+  const existing=(wgData.peers||[]).find(x=>x.publicKey===oldPub);
+  if(!psk&&existing&&pub===existing.publicKey)psk=existing.presharedKey||'';
+  if(!psk&&document.getElementById('wg-p-genpsk').checked&&!existing){psk='AUTO';}
+  const body={
+    iface:wgIface,oldPublicKey:oldPub,name:gv('wg-p-name').trim(),
+    publicKey:priv?'':pub,privateKey:priv,
+    presharedKey:psk==='AUTO'?'':psk,
+    genPsk:psk==='AUTO',
+    allowedIPs:gv('wg-p-ips').trim()||(wgData.suggestIP||''),
+    keepalive:gv('wg-p-ka').trim()||'25',
+    apply:true,endpointHost:gv('wg-ep-host').trim()
+  };
+  wgBanner('正在校验并应用节点配置…','');
+  const j=await wgApi('/api/wg/peer/save','POST',body);
+  wgBanner(j.ok?j.message:(j.error||'保存失败'),j.ok?'ok':'err');
+  if(j.ok){
+    if(gv('wg-ep-host').trim())localStorage.setItem('wg_ep_host',gv('wg-ep-host').trim());
+    wgData._pendingPsk='';
+    const clientAllowed=gv('wg-p-clientallowed').trim()||'0.0.0.0/0';
+    const ccName=gv('wg-p-name').trim()||j.publicKey.slice(0,6);
+    wgShowCc(j.clientConf,ccName,clientAllowed);
+    wgResetPeer();
+    await wgLoad(false);
+  }
+}
+function wgShowCc(text,name,allowed){
+  const card=document.getElementById('wg-cc-card');
+  card.style.display='block';
+  document.getElementById('wg-cc-title').textContent=`客户端配置 — ${name}（保存为 .conf 导入 WireGuard 客户端）`;
+  let t=text||'';
+  if(allowed&&allowed!=='0.0.0.0/0'){
+    t=t.replace(/^AllowedIPs\s*=.*$/m,'AllowedIPs = '+allowed);
+  }
+  document.getElementById('wg-cc-text').value=t;
+  const m=t.match(/^Endpoint\s*=\s*([^:\n]+):/m);
+  sv('wg-cc-ep',m?m[1]:(gv('wg-ep-host')||''));
+  card.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function wgSyncCcEndpoint(v){
+  const host=(v||'').trim();
+  if(!host)return;
+  const el=document.getElementById('wg-cc-text');
+  el.value=el.value.replace(/^Endpoint\s*=.*/m,l=>{
+    const mm=l.match(/:([0-9]+)\s*$/);
+    return 'Endpoint = '+host+':'+(mm?mm[1]:'51820');
+  });
+  if(gv('wg-ep-host')!==host)sv('wg-ep-host',host);
+}
+async function wgExportPeer(pub){
+  const p=(wgData.peers||[]).find(x=>x.publicKey===pub);
+  const j=await wgApi('/api/wg/peer/clientconf','POST',{
+    iface:wgIface,publicKey:pub,endpointHost:gv('wg-ep-host').trim(),
+    clientAllowed:gv('wg-p-clientallowed').trim()||'0.0.0.0/0'
+  });
+  if(!j.ok){wgBanner(j.error||'导出失败','err');return}
+  let t=j.clientConf;
+  if(p&&gv('wg-p-clientallowed').value.trim()!=='0.0.0.0/0'){
+    t=t.replace(/^AllowedIPs\s*=.*$/m,'AllowedIPs = '+gv('wg-p-clientallowed').value.trim());
+  }
+  wgShowCc(t,(p&&(p.name||p.allowedIPs))||'client','');
+  wgBanner('已生成客户端配置。注意：服务端不保存客户端私钥，若显示 <填入客户端自己的私钥> 请替换为该客户端原本的私钥后再导入。','');
+}
+async function wgEditPeer(pub){
+  const p=(wgData.peers||[]).find(x=>x.publicKey===pub);
+  if(!p)return;
+  wgData._pendingPsk=p.presharedKey||'';
+  sv('wg-p-oldpub',p.publicKey);sv('wg-p-name',p.name||'');sv('wg-p-pub',p.publicKey);sv('wg-p-priv','');
+  sv('wg-p-ips',p.allowedIPs);sv('wg-p-ka',p.keepalive&&p.keepalive!=='off'?p.keepalive:'');
+  document.getElementById('wg-p-title').textContent='编辑节点：'+(p.name||pub.slice(0,8));
+  switchWgSub('ov');
+  document.getElementById('wg-p-name').focus();
+}
+async function wgDeletePeer(pub){
+  const p=(wgData.peers||[]).find(x=>x.publicKey===pub);
+  if(!confirm(`确定删除节点「${(p&&p.name)||pub.slice(0,10)}」吗？删除后该客户端将无法连接。`))return;
+  const j=await wgApi('/api/wg/peer/delete','POST',{iface:wgIface,publicKey:pub,apply:true});
+  wgBanner(j.ok?j.message:(j.error||'删除失败'),j.ok?'ok':'err');
+  if(j.ok){wgResetPeer();await wgLoad(false)}
+}
+function wgResetPeer(){
+  sv('wg-p-oldpub','');sv('wg-p-name','');sv('wg-p-pub','');sv('wg-p-priv','');
+  sv('wg-p-ips',wgData?wgData.suggestIP:'');sv('wg-p-ka','25');
+  if(wgData)wgData._pendingPsk='';
+  document.getElementById('wg-p-title').textContent='添加节点（客户端 Peer）';
+}
+function wgFillNatTpl(){
+  const natIf=(wgData&&wgData.defaultRouteIface)||'eth0';
+  sv('wg-c-postup',`iptables -A FORWARD -i %i -j ACCEPT; iptables -t nat -A POSTROUTING -o ${natIf} -j MASQUERADE`);
+  sv('wg-c-postdown',`iptables -D FORWARD -i %i -j ACCEPT; iptables -t nat -D POSTROUTING -o ${natIf} -j MASQUERADE`);
+  toast('已填入 NAT 规则（出网网卡 '+natIf+'）');
+}
+async function wgGenSrvKey(){
+  const j=await wgApi('/api/wg/genkey','POST',{});
+  if(j.ok){sv('wg-c-priv',j.privateKey);toast('已生成新服务端私钥，保存后生效')}
+}
+async function wgEnableForward(){
+  const j=await wgApi('/api/wg/forward/on','POST',{});
+  wgBanner(j.ok?j.message:(j.error||'开启失败'),j.ok?'ok':'err');
+  if(j.ok)wgLoad(false);
+}
+async function wgSaveServer(rawMode,dryRun){
+  if(!rawMode&&!dryRun){
+    if(!confirm(`保存并应用 WireGuard 服务端配置到 ${wgIface}？若监听了新端口或改了网段地址会重启接口，失败自动回滚。`))return;
+  }
+  let body;
+  if(rawMode){body={iface:wgIface,mode:'raw',raw:gv('wg-c-raw'),dryRun};}
+  else{
+    body={iface:wgIface,mode:'form',address:gv('wg-c-addr').trim(),port:gv('wg-c-port').trim(),privateKey:gv('wg-c-priv').trim(),
+      dns:gv('wg-c-dns').trim(),mtu:gv('wg-c-mtu').trim(),table:gv('wg-c-table').trim(),
+      postUp:gv('wg-c-postup').trim(),postDown:gv('wg-c-postdown').trim(),dryRun};
+  }
+  wgBanner('正在校验并应用配置…','');
+  const j=await wgApi('/api/wg/server/save','POST',body);
+  wgBanner(j.ok?j.message:(j.error||'保存失败'),j.ok?'ok':'err');
+  if(!dryRun)await wgLoad(true);
+}
+async function wgLoadLog(){
+  try{
+    const j=await wgApi('/api/wg/log?iface='+encodeURIComponent(wgIface));
+    if(j.ok)document.getElementById('wg-log').textContent=j.log||'(无日志)';
+  }catch(e){}
+}
+function wgDownloadCc(){
+  const txt=gv('wg-cc-text');
+  if(!txt)return;
+  const blob=new Blob([txt],{type:'application/x-wireguard-profile'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  const m=document.getElementById('wg-cc-title').textContent.match(/—\s*([^\s（]+)/);
+  a.download=(m?m[1]:wgIface)+'.conf';
+  document.body.appendChild(a);a.click();document.body.removeChild(a);
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+(function initWgDefaults(){
+  try{
+    const saved=localStorage.getItem('wg_ep_host');
+    sv('wg-ep-host',saved||'');
+  }catch(e){}
+})();
+setInterval(()=>{if(curTab==='wg')wgLoad(false)},10000);
+let sysData=null, sysLoading=false;
+function barCol(p){return p>=85?'#ef4444':(p>=60?'#f59e0b':'#22c55e')}
+function setBar(id,p){const b=document.getElementById(id);b.style.width=Math.min(100,Math.max(0,p))+'%';b.style.background=barCol(p)}
+function fmtUptime(s){
+  s=Math.floor(s||0);
+  const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60);
+  return (d>0?d+' 天 ':'')+(h>0||d>0?h+' 小时 ':'')+m+' 分';
+}
+async function sysLoad(){
+  if(sysLoading)return;
+  sysLoading=true;
+  try{
+    const r=await fetch('/api/sys/overview');
+    const j=await r.json();
+    if(!j.ok)return;
+    sysData=j;
+    document.getElementById('sys-cpu-pct').textContent=j.cpu.percent.toFixed(1)+'%';
+    document.getElementById('sys-cpu-pct').style.color=barCol(j.cpu.percent);
+    setBar('sys-cpu-bar',j.cpu.percent);
+    document.getElementById('sys-load').textContent=j.cpu.load1+' / '+j.cpu.load5+' / '+j.cpu.load15;
+    document.getElementById('sys-freq').textContent=j.host.freqMhz>0?(Math.round(j.host.freqMhz)+' MHz'+(j.host.maxFreqMhz>0?' (最高 '+Math.round(j.host.maxFreqMhz)+')':'')):'未知';
+    document.getElementById('sys-cpumodel').textContent=j.host.cpuModel+' × '+j.host.cpuCores;
+
+    document.getElementById('sys-mem-pct').textContent=j.mem.percent.toFixed(1)+'%';
+    document.getElementById('sys-mem-pct').style.color=barCol(j.mem.percent);
+    setBar('sys-mem-bar',j.mem.percent);
+    document.getElementById('sys-mem-txt').textContent=j.mem.usedMB+' MB / '+j.mem.totalMB+' MB';
+    document.getElementById('sys-mem-avail').textContent=j.mem.availMB+' MB / '+j.mem.cachedMB+' MB';
+    document.getElementById('sys-swap-txt').textContent=j.mem.swapTotalMB>0?(j.mem.swapUsedMB+' MB / '+j.mem.swapTotalMB+' MB ('+j.mem.swapPercent+'%)'):'未启用 Swap';
+    setBar('sys-swap-bar',j.mem.swapPercent);
+
+    document.getElementById('sys-temp').textContent=j.cpu.tempC>0?(j.cpu.tempC+' °C'):'无传感器';
+    document.getElementById('sys-temp').style.color=j.cpu.tempC>=75?'#ef4444':(j.cpu.tempC>=60?'#f59e0b':'#1e293b');
+    document.getElementById('sys-temps').textContent=(j.cpu.temps||[]).map(t=>t.name+' '+t.tempC+'°C').join('，')||'-';
+    document.getElementById('sys-uptime').textContent=fmtUptime(j.host.uptimeSec);
+    document.getElementById('sys-boot').textContent=new Date(j.host.bootTime*1000).toLocaleString();
+
+    document.getElementById('sys-model').textContent=j.host.model;
+    document.getElementById('sys-hostname').textContent=j.host.hostname;
+    document.getElementById('sys-os').textContent=(j.host.os||'')+' ('+(j.host.kernel||'')+')';
+    document.getElementById('sys-arch').textContent=j.host.arch;
+    document.getElementById('sys-proctotal').textContent=j.procTotal;
+
+    document.getElementById('sys-cores').innerHTML=(j.cpu.cores||[]).map((c,i)=>
+      `<div class="core-box"><div class="frow" style="justify-content:space-between;margin-bottom:5px"><span class="muted">CPU${i}</span><b>${c.toFixed(1)}%</b></div><div class="meter"><div class="meter-fill" style="width:${Math.min(100,c)}%;background:${barCol(c)}"></div></div></div>`
+    ).join('');
+
+    document.getElementById('sys-disks-body').innerHTML=(j.disks||[]).map(d=>
+      `<tr><td><b>${esc(d.mount)}</b></td><td class="muted">${esc(d.fs)} (${esc(d.type)})</td><td style="min-width:170px"><div class="frow" style="margin:0;flex-wrap:nowrap"><div class="meter"><div class="meter-fill" style="width:${d.percent}%;background:${barCol(d.percent)}"></div></div><span style="width:46px;text-align:right">${d.percent}%</span></div></td><td>${esc(d.avail)} / ${esc(d.size)}</td></tr>`
+    ).join('')||'<tr><td colspan="4" class="muted">无磁盘分区数据</td></tr>';
+    document.getElementById('sys-lsblk').textContent=j.lsblk||'';
+
+    document.getElementById('sys-nets-body').innerHTML=(j.nets||[]).map(n=>
+      `<tr><td><b>${esc(n.iface)}</b></td><td>${(n.ips||[]).map(esc).join('<br>')||'-'}</td><td class="muted">${esc(n.mac)}</td><td>${n.speed>0?n.speed+' Mb/s':'-'}</td><td>${n.up?'<span class="pill ok">已连接</span>':'<span class="pill">未连接</span>'}</td></tr>`
+    ).join('')||'<tr><td colspan="5" class="muted">无网络接口数据</td></tr>';
+
+    document.getElementById('sys-svc-body').innerHTML=(j.services||[]).map(s=>
+      `<tr><td title="${esc(s.desc)}"><b>${esc(s.unit.replace('.service',''))}</b></td><td>${s.active==='active'?'<span class="pill ok">'+esc(s.sub)+'</span>':'<span class="pill bad">'+esc(s.active)+' / '+esc(s.sub)+'</span>'}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${esc(s.desc)}</td></tr>`
+    ).join('')||'<tr><td colspan="3" class="muted">无数据</td></tr>';
+
+    document.getElementById('sys-docker-body').innerHTML=(j.docker||[]).map(c=>
+      `<tr><td><b>${esc(c.name)}</b></td><td>${c.status.indexOf('Up')===0?'<span class="pill ok">'+esc(c.status)+'</span>':'<span class="pill">'+esc(c.status)+'</span>'}</td><td class="muted">${esc(c.image)}</td></tr>`
+    ).join('')||'<tr><td colspan="3" class="muted">未运行 Docker 容器或未安装 Docker</td></tr>';
+
+    renderSysProcs();
+    document.getElementById('sys-updated').textContent='最后更新：'+new Date().toLocaleTimeString();
+  }catch(e){
+    document.getElementById('sys-updated').textContent='获取失败：'+e;
+  }finally{
+    sysLoading=false;
+  }
+}
+function renderSysProcs(){
+  if(!sysData)return;
+  const sortBy=gv('sys-psort'), q=gv('sys-pq').toLowerCase();
+  let list=(sysData.procs||[]).slice();
+  if(q){list=list.filter(p=>(p.name+' '+p.cmd+' '+p.pid).toLowerCase().indexOf(q)>=0)}
+  list.sort((a,b)=>sortBy==='mem'?b.memMB-a.memMB:b.cpu-a.cpu);
+  const stMap={'R':'运行','S':'睡眠','D':'不可中断','T':'停止','Z':'僵尸','I':'空闲'};
+  document.getElementById('sys-procs-body').innerHTML=list.slice(0,60).map(p=>
+    `<tr><td>${p.pid}</td><td><b>${esc(p.name)}</b></td><td class="muted">${stMap[p.state]||esc(p.state)}</td><td style="color:${p.cpu>=20?'#dc2626':'inherit'};font-weight:${p.cpu>=5?'600':'400'}">${p.cpu.toFixed(1)}%</td><td>${p.memMB.toFixed(1)} MB (${p.memPct.toFixed(1)}%)</td><td class="muted" title="${esc(p.cmd)}" style="max-width:480px;overflow:hidden;text-overflow:ellipsis">${esc(p.cmd)}</td></tr>`
+  ).join('')||'<tr><td colspan="6" class="muted">没有匹配的进程</td></tr>';
+}
+sysLoad();
+setInterval(()=>{if(curTab==='sys'&&!document.hidden&&document.getElementById('sys-auto').checked)sysLoad()},5000);
+</script>
+<script>
+const fsState={roots:[],root:'',path:'',entries:[],selected:new Set(),view:'list',order:'asc',previewPath:'',previewList:[],searchMode:false,searchResults:[],loading:false,editorPath:'',editorOrig:'',editorDirty:false};
+const fsKindLabel={dir:'DIR',image:'IMG',video:'VID',audio:'AUD',text:'TXT',pdf:'PDF',archive:'ZIP',file:'FILE'};
+function fsFmtSize(n){if(n<1024)return n+' B';const u=['KB','MB','GB','TB'];let v=n/1024,k=0;while(v>=1024&&k<3){v/=1024;k++}return v.toFixed(1)+' '+u[k]}
+function fsFmtTime(ts){if(!ts)return '-';const d=new Date(ts*1000),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`}
+async function fsJson(url,opt){const r=await fetch(url,opt);const d=await r.json();if(!d.ok)throw new Error(d.error||'请求失败');return d}
+async function fsInit(){
+  if(fsState.roots.length){if(fsState.path)fsLoad(fsState.path);return}
+  try{
+    const d=await fsJson('/api/fs/roots');
+    fsState.roots=d.roots||[];
+    const sel=document.getElementById('fs-root');
+    sel.innerHTML=fsState.roots.map(r=>`<option value="${esc(r)}">${esc(r)}</option>`).join('');
+    fsState.root=fsState.roots[0]||'/';
+    await fsLoad(fsState.root);
+  }catch(e){document.getElementById('fs-content').innerHTML=`<div class="fs-empty">${esc(e.message)}</div>`}
+}
+function fsParams(){
+  const p=new URLSearchParams();
+  p.set('path',fsState.path);
+  p.set('sort',gv('fs-sort')||'name');
+  p.set('dir',fsState.order);
+  p.set('folders',gv('fs-folders')||'top');
+  if(document.getElementById('fs-dot').checked)p.set('dot','1');
+  return p.toString();
+}
+async function fsLoad(path,keepFilter){
+  if(!path||fsState.loading)return;
+  fsState.loading=true;
+  try{
+    const p=new URLSearchParams({path:path,sort:gv('fs-sort')||'name',dir:fsState.order,folders:gv('fs-folders')||'top'});
+    if(document.getElementById('fs-dot').checked)p.set('dot','1');
+    const d=await fsJson('/api/fs/list?'+p.toString());
+    fsState.path=d.path;fsState.entries=d.entries||[];fsState.selected.clear();fsState.searchMode=false;
+    if(!keepFilter)document.getElementById('fs-filter').value='';
+    document.getElementById('fs-path').value=d.path;
+    const best=fsState.roots.filter(r=>d.path===r||d.path.startsWith(r+'/')).sort((a,b)=>b.length-a.length)[0];
+    if(best){fsState.root=best;sv('fs-root',best)}
+    fsCrumb(d.path);fsRender();fsTreeRender();
+  }catch(e){document.getElementById('fs-content').innerHTML=`<div class="fs-empty">${esc(e.message)}</div>`;toast(e.message)}
+  fsState.loading=false;
+}
+function fsUp(){if(fsState.path&&fsState.path!=='/'){const p=fsState.path.replace(/\/+$/,'');const i=p.lastIndexOf('/');fsLoad(i>0?p.slice(0,i):'/')}}
+function fsCrumb(path){
+  const parts=path.split('/').filter(Boolean);
+  let cur='';
+  fsState.crumbs=['/'];
+  const items=[`<a onclick="fsGoCrumb(0)">/</a>`];
+  for(const s of parts){cur+='/'+s;fsState.crumbs.push(cur);items.push(`<span class="muted">/</span><a onclick="fsGoCrumb(${fsState.crumbs.length-1})">${esc(s)}</a>`)}
+  document.getElementById('fs-crumb').innerHTML=items.join('');
+}
+function fsGoCrumb(i){fsLoad(fsState.crumbs[i]||'/')}
+function fsVisible(){
+  const f=(document.getElementById('fs-filter').value||'').toLowerCase();
+  const src=fsState.searchMode?fsState.searchResults:fsState.entries;
+  return f?src.filter(e=>e.name.toLowerCase().includes(f)):src;
+}
+function fsRender(){
+  const items=fsVisible();
+  const box=document.getElementById('fs-content');
+  const status=document.getElementById('fs-status');
+  if(fsState.searchMode){
+    status.innerHTML=`<span>搜索结果：${items.length} 项${fsState.searchTruncated?' (已截断)':''}</span><span>点击名称进入目录或预览</span>`;
+  }else{
+    let dirs=0,files=0,sz=0;
+    for(const e of fsState.entries){if(e.dir)dirs++;else{files++;sz+=e.size}}
+    status.innerHTML=`<span>${dirs} 个文件夹 · ${files} 个文件 · 合计 ${fsFmtSize(sz)}</span><span>已选 ${fsState.selected.size} 项 · 支持文本文件新建/编辑</span>`;
+  }
+  const canEdit=e=>!e.dir&&e.kind==='text'&&e.size<=2097152;
+  if(!items.length){box.innerHTML='<div class="fs-empty">没有匹配的文件或目录</div>';return}
+  if(fsState.view==='icons'){
+    box.innerHTML='<div class="fs-icons">'+items.map((e,idx)=>{
+      const sel=fsState.selected.has(e.path)?' sel':'';
+      return `<div class="fs-icon-card${sel}" onclick="fsToggleSelIdx(${idx})" ondblclick="fsOpenIdx(${idx})">
+        <div class="fs-ico"><span class="fs-badge ${e.kind}">${fsKindLabel[e.kind]||'FILE'}</span></div>
+        <div class="fs-cap" title="${esc(e.name)}">${esc(e.name)}</div>
+        <div class="fs-sub">${e.dir?'文件夹':fsFmtSize(e.size)}</div>
+        ${canEdit(e)?`<div style="margin-top:5px"><button class="secondary small" onclick="event.stopPropagation();fsEdit('${esc(e.path).replace(/'/g,"\\'")}')">编辑</button></div>`:''}
+      </div>`
+    }).join('')+'</div>';
+  }else{
+    box.innerHTML='<div class="table-wrap"><table class="fs-table"><thead><tr><th style="width:32px"></th><th>名称</th><th style="width:110px">大小</th><th style="width:140px">修改时间</th><th style="width:70px">类型</th><th style="width:70px">权限</th><th style="width:130px"></th></tr></thead><tbody>'+
+    items.map((e,idx)=>{
+      const sel=fsState.selected.has(e.path)?' sel':'';
+      return `<tr class="${sel}"><td><input type="checkbox" ${sel?'checked':''} onchange="fsToggleSelIdx(${idx},this.checked)"></td>
+      <td><div class="fs-name" onclick="fsOpenIdx(${idx})" title="${esc(e.path)}"><span class="fs-badge ${e.kind}">${fsKindLabel[e.kind]||'FILE'}</span><span>${esc(e.name)}</span></div></td>
+      <td class="muted">${e.dir?'—':fsFmtSize(e.size)}</td>
+      <td class="muted">${fsFmtTime(e.mtime)}</td>
+      <td class="muted">${esc(e.kind)}</td>
+      <td class="muted">${esc(e.perm)}</td>
+      <td>${e.dir?'':(canEdit(e)?`<button class="small" onclick="fsEdit('${esc(e.path).replace(/'/g,"\\'")}')">编辑</button> `:'')+`<button class="secondary small" onclick="fsDownloadIdx(${idx})">下载</button>`}</td></tr>`
+    }).join('')+'</tbody></table></div>';
+  }
+}
+function fsToggleSelIdx(i,on){const e=fsVisible()[i];if(!e)return;if(on===undefined)on=!fsState.selected.has(e.path);if(on)fsState.selected.add(e.path);else fsState.selected.delete(e.path);fsRender()}
+function fsOpenIdx(i){const e=fsVisible()[i];if(e)fsOpen(e.path,e.dir)}
+function fsDownloadIdx(i){const e=fsVisible()[i];if(e)fsDownloadRaw(e.path,true)}
+function fsSelectAll(on){fsState.selected.clear();if(on)for(const e of fsVisible())fsState.selected.add(e.path);fsRender()}
+function fsOpen(path,dir){if(dir)fsLoad(path);else fsPreview(path)}
+function fsToggleOrder(){fsState.order=fsState.order==='asc'?'desc':'asc';document.getElementById('fs-order-btn').textContent=fsState.order==='asc'?'升序':'降序';if(!fsState.searchMode)fsLoad(fsState.path)}
+function fsToggleView(){fsState.view=fsState.view==='list'?'icons':'list';document.getElementById('fs-view-btn').textContent=fsState.view==='list'?'图标视图':'列表视图';fsRender()}
+function fsFilter(){fsRender()}
+function fsDownloadRaw(path,dl){window.location.href='/api/fs/raw?path='+encodeURIComponent(path)+(dl?'&download=1':'')}
+async function fsPreview(path){
+  fsState.previewPath=path;
+  const e=(fsState.searchMode?fsState.searchResults:fsState.entries).find(x=>x.path===path);
+  const kind=e?e.kind:'file';
+  fsState.previewList=fsVisible().filter(x=>!x.dir&&x.kind===kind).map(x=>x.path);
+  document.getElementById('fs-prev-title').textContent=e?e.name:path.split('/').pop();
+  const body=document.getElementById('fs-prev-body');
+  const raw='/api/fs/raw?path='+encodeURIComponent(path);
+  if(kind==='image'){body.innerHTML=`<img src="${raw}" alt="${esc(e?e.name:'')}">`}
+  else if(kind==='video'){body.innerHTML=`<video controls preload="metadata" src="${raw}"></video>`}
+  else if(kind==='audio'){body.innerHTML=`<audio controls preload="metadata" src="${raw}"></audio>`}
+  else if(kind==='pdf'){body.innerHTML=`<iframe src="${raw}"></iframe>`}
+  else if(kind==='text'){
+    body.innerHTML='<div class="muted">加载中...</div>';
+    try{const d=await fsJson('/api/fs/preview?path='+encodeURIComponent(path));body.innerHTML=`<pre>${esc(d.text)}</pre>${d.truncated?`<div class="muted" style="margin-top:6px">文件较大，仅显示前 ${fsFmtSize(d.text.length)} 预览</div>`:''}`}
+    catch(err){body.innerHTML=`<div class="fs-empty">${esc(err.message)}</div>`}
+  }else{body.innerHTML=`<div class="fs-empty">此类型不支持在线预览，可点击右上角下载</div>`}
+  document.getElementById('fs-prev-edit').style.display=(kind==='text'&&e&&e.size<=2097152)?'':'none';
+  document.getElementById('fs-preview').style.display='flex';
+}
+function fsClosePreview(){document.getElementById('fs-preview').style.display='none';const b=document.getElementById('fs-prev-body');b.innerHTML='';fsState.previewPath=''}
+function fsPrevFile(step){
+  const list=fsState.previewList;if(!list.length)return;
+  const i=list.indexOf(fsState.previewPath);const n=(i+step+list.length)%list.length;fsPreview(list[n]);
+}
+async function fsSearch(){
+  const q=(document.getElementById('fs-query').value||'').trim();
+  if(!q){document.getElementById('fs-filter').value='';fsState.searchMode=false;fsRender();return}
+  try{
+    const d=await fsJson('/api/fs/search?path='+encodeURIComponent(fsState.path)+'&q='+encodeURIComponent(q)+'&limit=200');
+    fsState.searchMode=true;fsState.searchResults=d.results||[];fsState.searchTruncated=d.truncated;
+    fsState.selected.clear();fsRender();toast(`找到 ${fsState.searchResults.length} 项`);
+  }catch(e){toast(e.message)}
+}
+function fsClearSearch(){document.getElementById('fs-query').value='';document.getElementById('fs-filter').value='';fsState.searchMode=false;fsRender()}
+async function fsZip(items,label){
+  if(!items.length){toast('请先选择文件或文件夹');return}
+  try{
+    toast('正在生成 ZIP...');
+    const r=await fetch('/api/fs/zip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir:fsState.path,items:items})});
+    if(!r.ok){const d=await r.json().catch(()=>({error:'打包失败'}));throw new Error(d.error||'打包失败')}
+    const blob=await r.blob();
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(label||'download')+'.zip';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  }catch(e){toast(e.message)}
+}
+function fsZipSelected(){const items=[...fsState.selected].map(p=>p.startsWith(fsState.path+'/')?p.slice(fsState.path.length+1):p.split('/').pop());fsZip(items,fsState.path.split('/').pop()||'download')}
+function fsZipCurrent(){fsZip([],fsState.path.split('/').pop()||'download')}
+function fsEdInfo(){
+  const t=document.getElementById('fs-ed-text').value;
+  const lines=t?t.split('\n').length:1;
+  document.getElementById('fs-ed-info').textContent=`${new TextEncoder().encode(t).length} 字节 · ${lines} 行${fsState.editorDirty?' · 未保存':''}`;
+}
+function fsEditorDirty(){
+  const t=document.getElementById('fs-ed-text').value;
+  fsState.editorDirty=t!==fsState.editorOrig;
+  fsEdInfo();
+}
+async function fsEdit(path){
+  try{
+    const d=await fsJson('/api/fs/edit?path='+encodeURIComponent(path));
+    fsState.editorPath=d.path;fsState.editorOrig=d.text;fsState.editorDirty=false;
+    document.getElementById('fs-ed-title').textContent='编辑 · '+d.path.split('/').pop();
+    document.getElementById('fs-ed-path').textContent=d.path;
+    document.getElementById('fs-ed-text').value=d.text;
+    document.getElementById('fs-editor').style.display='flex';
+    fsEdInfo();
+    setTimeout(()=>document.getElementById('fs-ed-text').focus(),50);
+  }catch(e){toast('打开编辑失败：'+e.message)}
+}
+function fsCloseEditor(){
+  if(fsState.editorDirty&&!confirm('有未保存的修改，确定关闭吗？'))return;
+  document.getElementById('fs-editor').style.display='none';
+  fsState.editorPath='';fsState.editorDirty=false;
+}
+async function fsSaveEditor(){
+  if(!fsState.editorPath)return;
+  const text=document.getElementById('fs-ed-text').value;
+  try{
+    const d=await fsJson('/api/fs/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:fsState.editorPath,text:text})});
+    fsState.editorOrig=text;fsState.editorDirty=false;fsEdInfo();
+    toast('已保存 '+fsFmtSize(d.size)+(d.backup?'，已自动备份':''));
+    if(fsState.path)fsLoad(fsState.path,true);
+  }catch(e){toast('保存失败：'+e.message)}
+}
+function fsNewFile(){
+  document.getElementById('fs-new-dir').textContent=fsState.path||'/';
+  document.getElementById('fs-new-name').value='';
+  document.getElementById('fs-new-text').value='';
+  document.getElementById('fs-new-modal').style.display='flex';
+  setTimeout(()=>document.getElementById('fs-new-name').focus(),50);
+}
+function fsCloseNew(){document.getElementById('fs-new-modal').style.display='none'}
+async function fsCreateFile(){
+  const name=(document.getElementById('fs-new-name').value||'').trim();
+  if(!name){toast('请输入文件名');return}
+  try{
+    const d=await fsJson('/api/fs/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir:fsState.path,name:name,text:document.getElementById('fs-new-text').value})});
+    fsCloseNew();toast('已创建 '+d.path.split('/').pop());
+    if(fsState.path)fsLoad(fsState.path,true);
+  }catch(e){toast('新建失败：'+e.message)}
+}
+async function fsTreeRender(){
+  const el=document.getElementById('fs-tree');el.innerHTML='<div class="muted" style="padding:6px;font-size:12px">目录树加载中...</div>';
+  const roots=fsState.roots.filter(r=>fsState.path===r||fsState.path.startsWith(r+'/'));
+  const base=roots.sort((a,b)=>b.length-a.length)[0]||fsState.root;
+  if(!base){el.innerHTML='';return}
+  try{
+    const d=await fsJson('/api/fs/tree?path='+encodeURIComponent(base));
+    fsState.treePaths=[base].concat((d.dirs||[]).map(x=>x.path));
+    el.innerHTML=fsState.treePaths.map((p,i)=>
+      `<div class="fs-tree-item ${fsState.path===p?'active':''}" onclick="fsTreeGo(${i})">${i===0?esc(p):'↳ '+esc((d.dirs||[])[i-1].name)}</div>`
+    ).join('');
+  }catch(e){el.innerHTML=''}
+}
+function fsTreeGo(i){if(fsState.treePaths&&fsState.treePaths[i])fsLoad(fsState.treePaths[i])}
+document.addEventListener('keydown',e=>{
+  if(document.getElementById('fs-editor').style.display==='flex'){
+    if(e.key==='Escape')fsCloseEditor();
+    else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();fsSaveEditor()}
+    return;
+  }
+  if(document.getElementById('fs-new-modal').style.display==='flex'){
+    if(e.key==='Escape')fsCloseNew();
+    return;
+  }
+  if(document.getElementById('fs-preview').style.display==='flex'){
+    if(e.key==='Escape')fsClosePreview();
+    else if(e.key==='ArrowLeft')fsPrevFile(-1);
+    else if(e.key==='ArrowRight')fsPrevFile(1);
+  }
+});
+</script>
+</body>
+</html>
