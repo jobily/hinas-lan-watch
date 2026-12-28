@@ -2611,7 +2611,7 @@ fn sys_overview_json_uncached() -> String {
         if let Ok(g) = LAST_SYS_SAMPLE.lock() {
             match *g {
                 Some((ts, ptot, ref pmap)) if now_inst.duration_since(ts).as_millis() >= 1000 => {
-                    (tot2.saturating_sub(ptot), Some(pmap))
+                    (tot2.saturating_sub(ptot), Some(pmap.clone()))
                 }
                 _ => (0, None),
             }
@@ -2629,7 +2629,7 @@ fn sys_overview_json_uncached() -> String {
     let mut proc_items: Vec<(f64, f64, i32, &RawProc)> = Vec::new();
     for p in &p2 {
         if p.state == "Z" { continue; }
-        let j1 = match long_prev {
+        let j1 = match &long_prev {
             Some(pmap) => pmap.get(&p.pid).copied().unwrap_or_else(|| p1_map.get(&p.pid).copied().unwrap_or(p.jiffies)),
             None => p1_map.get(&p.pid).copied().unwrap_or(p.jiffies),
         };
