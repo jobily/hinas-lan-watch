@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -522,6 +524,7 @@ struct Config {
     interval: u64,
     data: String,
     title: String,
+    fs_root: String,
 }
 
 fn handle_client(mut stream: TcpStream, st: &Arc<Mutex<AppState>>, cfg: &Config, trigger: &Arc<(Mutex<bool>, Condvar)>) {
@@ -537,15 +540,18 @@ fn handle_client(mut stream: TcpStream, st: &Arc<Mutex<AppState>>, cfg: &Config,
     let query = if let Some(pos) = parts[1].find('?') { parts[1][pos + 1..].to_string() } else { String::new() };
 
     let mut content_length = 0usize;
+    let mut headers: HashMap<String, String> = HashMap::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 { break; }
         let t = line.trim();
         if t.is_empty() { break; }
         if let Some((k, v)) = t.split_once(':') {
-            if k.eq_ignore_ascii_case("content-length") {
+            let kl = k.trim().to_lowercase();
+            if kl == "content-length" {
                 content_length = v.trim().parse().unwrap_or(0).min(1024 * 1024);
             }
+            headers.insert(kl, v.trim().to_string());
         }
     }
     let mut body = vec![0u8; content_length];
@@ -564,6 +570,10 @@ fn handle_client(mut stream: TcpStream, st: &Arc<Mutex<AppState>>, cfg: &Config,
     }
     if path.starts_with("/api/sys/") {
         handle_sys_api(&mut stream, method.as_str(), &path, &query);
+        return;
+    }
+    if path.starts_with("/api/fs/") {
+        handle_fs_api(&mut stream, method.as_str(), &path, &query, &body_str, &cfg, &headers);
         return;
     }
 
@@ -2256,6 +2266,640 @@ fn query_get(q: &str, key: &str) -> String {
     String::new()
 }
 
+// ---------------- h5ai-compatible File Browser ----------------
+const FS_MAX_ZIP_FILES: usize = 500;
+const FS_MAX_ZIP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+fn url_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = ((b[i + 1] as char).to_digit(16), (b[i + 2] as char).to_digit(16)) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        if b[i] == b'+' { out.push(b' '); } else { out.push(b[i]); }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn fs_query_get(q: &str, key: &str) -> String {
+    for pair in q.split('&') {
+        if let Some(pos) = pair.find('=') {
+            if &pair[..pos] == key { return url_decode(&pair[pos + 1..]); }
+        }
+    }
+    String::new()
+}
+
+fn url_encode_uri(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' || b == b'~' {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn fs_roots(cfg: &Config) -> Vec<PathBuf> {
+    if !cfg.fs_root.is_empty() {
+        let p = PathBuf::from(&cfg.fs_root);
+        return if p.is_dir() { vec![p] } else { vec![] };
+    }
+    let mut out = Vec::new();
+    for r in ["/mnt", "/sharedfolders", "/srv", "/media", "/home", "/opt"] {
+        let p = PathBuf::from(r);
+        if p.is_dir() { out.push(p); }
+    }
+    if out.is_empty() { out.push(PathBuf::from("/")); }
+    out
+}
+
+fn fs_allowed_roots(cfg: &Config) -> Vec<PathBuf> {
+    fs_roots(cfg).into_iter().filter_map(|p| fs::canonicalize(&p).ok()).collect()
+}
+
+fn fs_resolve(input: &str, cfg: &Config) -> Result<PathBuf, String> {
+    if input.is_empty() { return Err("缺少路径参数".to_string()); }
+    let mut norm = PathBuf::new();
+    for c in Path::new(input).components() {
+        match c {
+            Component::RootDir => norm.push("/"),
+            Component::CurDir => {}
+            Component::ParentDir => { norm.pop(); }
+            Component::Normal(s) => norm.push(s),
+            _ => {}
+        }
+    }
+    if !norm.is_absolute() { return Err("路径必须为绝对路径".to_string()); }
+    let canon = fs::canonicalize(&norm).map_err(|_| "路径不存在或不可访问".to_string())?;
+    let roots = fs_allowed_roots(cfg);
+    if roots.is_empty() || !roots.iter().any(|r| canon.starts_with(r)) {
+        return Err("路径不在允许访问范围内".to_string());
+    }
+    Ok(canon)
+}
+
+fn fs_kind(name: &str, is_dir: bool) -> &'static str {
+    if is_dir { return "dir"; }
+    let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "ico" | "avif" => "image",
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "m4v" | "flv" | "ts" | "wmv" => "video",
+        "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac" | "opus" | "aiff" => "audio",
+        "pdf" | "epub" => "pdf",
+        "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "iso" => "archive",
+        "txt" | "md" | "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" | "log"
+        | "csv" | "rs" | "py" | "js" | "ts" | "html" | "css" | "sh" | "c" | "cpp" | "h"
+        | "java" | "go" | "sql" | "nfo" | "srt" | "ass" | "gitignore" => "text",
+        _ => "file",
+    }
+}
+
+fn fs_content_type(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "avif" => "image/avif",
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "flv" => "video/x-flv",
+        "ts" => "video/mp2t",
+        "wmv" => "video/x-ms-wmv",
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "m4a" | "aac" => "audio/mp4",
+        "opus" => "audio/opus",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "rar" => "application/vnd.rar",
+        "7z" => "application/x-7z-compressed",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "svg" => "image/svg+xml",
+        "css" => "text/css",
+        "js" => "application/javascript",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "txt" | "md" | "log" | "csv" | "rs" | "py" | "sh" | "toml" | "yaml" | "yml" | "ini" | "conf" | "c" | "cpp" | "h" | "java" | "go" | "sql" | "nfo" | "srt" | "ass" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn fs_human_size(n: u64) -> String {
+    if n < 1024 { return format!("{} B", n); }
+    let units = ["KB", "MB", "GB", "TB"];
+    let mut v = n as f64;
+    let mut idx = 0;
+    while v >= 1024.0 && idx + 1 < units.len() { v /= 1024.0; idx += 1; }
+    format!("{:.1} {}", v, units[idx])
+}
+
+fn fs_nat_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let aa: Vec<char> = a.to_lowercase().chars().collect();
+    let bb: Vec<char> = b.to_lowercase().chars().collect();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < aa.len() && j < bb.len() {
+        if aa[i].is_ascii_digit() && bb[j].is_ascii_digit() {
+            let (si, sj) = (i, j);
+            while i < aa.len() && aa[i].is_ascii_digit() { i += 1; }
+            while j < bb.len() && bb[j].is_ascii_digit() { j += 1; }
+            let na: String = aa[si..i].iter().collect();
+            let nb: String = bb[sj..j].iter().collect();
+            let ca = na.trim_start_matches('0');
+            let cb = nb.trim_start_matches('0');
+            let ord = ca.len().cmp(&cb.len()).then_with(|| ca.cmp(cb));
+            if ord != std::cmp::Ordering::Equal { return ord; }
+            let ord2 = (i - si).cmp(&(j - sj));
+            if ord2 != std::cmp::Ordering::Equal { return ord2; }
+        } else {
+            let ord = aa[i].cmp(&bb[j]);
+            if ord != std::cmp::Ordering::Equal { return ord; }
+            i += 1;
+            j += 1;
+        }
+    }
+    aa.len().cmp(&bb.len())
+}
+
+struct FsEntry {
+    name: String,
+    path: PathBuf,
+    dir: bool,
+    size: u64,
+    mtime: i64,
+    mode: u32,
+    kind: &'static str,
+}
+
+fn fs_read_entries(dir: &Path, hide_dot: bool) -> Vec<FsEntry> {
+    let mut out = Vec::new();
+    let rd = match fs::read_dir(dir) { Ok(r) => r, Err(_) => return out };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if hide_dot && name.starts_with('.') { continue; }
+        let md = match e.symlink_metadata() { Ok(m) => m, Err(_) => continue };
+        if md.file_type().is_symlink() { continue; }
+        let is_dir = md.is_dir();
+        out.push(FsEntry {
+            kind: fs_kind(&name, is_dir),
+            name,
+            path: e.path(),
+            dir: is_dir,
+            size: if is_dir { 0 } else { md.len() },
+            mtime: md.mtime(),
+            mode: md.mode(),
+        });
+    }
+    out
+}
+
+fn fs_entry_json(e: &FsEntry) -> String {
+    let perm = format!("{:03o}", e.mode & 0o777);
+    format!(
+        "{{\"name\":{},\"path\":{},\"dir\":{},\"size\":{},\"mtime\":{},\"kind\":{},\"perm\":{}}}",
+        jstr(&e.name), jstr(&e.path.to_string_lossy()), e.dir, e.size, e.mtime,
+        jstr(e.kind), jstr(&perm)
+    )
+}
+
+fn fs_roots_json(cfg: &Config) -> String {
+    let items: Vec<String> = fs_roots(cfg).iter().map(|p| jstr(&p.to_string_lossy())).collect();
+    format!("{{\"ok\":true,\"roots\":[{}]}}", items.join(","))
+}
+
+fn fs_list_json(p: &Path, sort: &str, order: &str, folders: &str, filter: &str, hide_dot: bool) -> String {
+    let mut entries = fs_read_entries(p, hide_dot);
+    if !filter.is_empty() {
+        let f = filter.to_lowercase();
+        entries.retain(|e| e.name.to_lowercase().contains(&f));
+    }
+    match sort {
+        "size" => entries.sort_by(|a, b| a.size.cmp(&b.size).then_with(|| fs_nat_cmp(&a.name, &b.name))),
+        "mtime" => entries.sort_by(|a, b| a.mtime.cmp(&b.mtime).then_with(|| fs_nat_cmp(&a.name, &b.name))),
+        "type" => entries.sort_by(|a, b| a.kind.cmp(b.kind).then_with(|| fs_nat_cmp(&a.name, &b.name))),
+        _ => entries.sort_by(|a, b| fs_nat_cmp(&a.name, &b.name)),
+    }
+    if order == "desc" { entries.reverse(); }
+    if folders == "top" {
+        let mut d = Vec::new(); let mut f = Vec::new();
+        for e in entries { if e.dir { d.push(e); } else { f.push(e); } }
+        d.extend(f); entries = d;
+    } else if folders == "bottom" {
+        let mut d = Vec::new(); let mut f = Vec::new();
+        for e in entries { if e.dir { d.push(e); } else { f.push(e); } }
+        f.extend(d); entries = f;
+    }
+    let mut ndirs = 0usize; let mut nfiles = 0usize; let mut total: u64 = 0;
+    let items: Vec<String> = entries.iter().map(|e| {
+        if e.dir { ndirs += 1; } else { nfiles += 1; total = total.saturating_add(e.size); }
+        fs_entry_json(e)
+    }).collect();
+    let parent = p.parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    format!(
+        "{{\"ok\":true,\"path\":{},\"parent\":{},\"entries\":[{}],\"dirs\":{},\"files\":{},\"totalSize\":{},\"totalSizeText\":{}}}",
+        jstr(&p.to_string_lossy()), jstr(&parent), items.join(","),
+        ndirs, nfiles, total, jstr(&fs_human_size(total))
+    )
+}
+
+fn fs_tree_json(p: &Path) -> String {
+    let mut entries = fs_read_entries(p, true);
+    entries.retain(|e| e.dir);
+    entries.sort_by(|a, b| fs_nat_cmp(&a.name, &b.name));
+    let items: Vec<String> = entries.iter().map(|e| {
+        format!("{{\"name\":{},\"path\":{}}}", jstr(&e.name), jstr(&e.path.to_string_lossy()))
+    }).collect();
+    format!("{{\"ok\":true,\"path\":{},\"dirs\":[{}]}}", jstr(&p.to_string_lossy()), items.join(","))
+}
+
+fn fs_search_json(p: &Path, q: &str, limit: usize) -> String {
+    let mut out = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(p.to_path_buf(), 0)];
+    let start = Instant::now();
+    let ql = q.to_lowercase();
+    while let Some((cur, depth)) = stack.pop() {
+        if out.len() >= limit || start.elapsed().as_secs() >= 3 { break; }
+        for e in fs_read_entries(&cur, true) {
+            if out.len() >= limit { break; }
+            if !ql.is_empty() && !e.name.to_lowercase().contains(&ql) && !e.path.to_string_lossy().to_lowercase().contains(&ql) { continue; }
+            out.push(fs_entry_json(&e));
+            if e.dir && depth < 8 { stack.push((e.path, depth + 1)); }
+        }
+    }
+    format!("{{\"ok\":true,\"root\":{},\"query\":{},\"results\":[{}],\"truncated\":{}}}",
+        jstr(&p.to_string_lossy()), jstr(q), out.join(","), out.len() >= limit)
+}
+
+fn fs_preview_json(p: &Path, max: usize) -> String {
+    let md = match fs::metadata(p) { Ok(m) => m, Err(_) => return j_err("无法读取文件") };
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    if fs_kind(&name, false) != "text" { return j_err("仅支持文本文件预览"); }
+    let limit = max.min(512 * 1024);
+    let mut f = match fs::File::open(p) { Ok(f) => f, Err(_) => return j_err("无法打开文件") };
+    let mut buf = vec![0u8; limit.min(md.len() as usize)];
+    let n = f.read(&mut buf).unwrap_or(0);
+    buf.truncate(n);
+    if buf.contains(&0u8) { return j_err("二进制文件不支持文本预览"); }
+    let mut end = buf.len();
+    while end > 0 && std::str::from_utf8(&buf[..end]).is_err() { end -= 1; }
+    let text = String::from_utf8_lossy(&buf[..end]).into_owned();
+    format!("{{\"ok\":true,\"text\":{},\"size\":{},\"truncated\":{}}}",
+        json_esc(&text), md.len(), md.len() > end as u64)
+}
+
+fn fs_stream_header(stream: &mut TcpStream, status: &str, ctype: &str, len: u64, extra: &str) {
+    let head = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n{}\r\n",
+        status, ctype, len, extra
+    );
+    let _ = stream.write_all(head.as_bytes());
+}
+
+fn fs_raw(stream: &mut TcpStream, p: &Path, query: &str, headers: &HashMap<String, String>) {
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let mut f = match fs::File::open(p) { Ok(f) => f, Err(_) => return };
+    let size = match f.metadata() { Ok(m) => m.len(), Err(_) => return };
+    let mut start = 0u64;
+    let mut end = size.saturating_sub(1);
+    let mut status = "200 OK";
+    if let Some(rv) = headers.get("range") {
+        if let Some(rest) = rv.strip_prefix("bytes=") {
+            let spans: Vec<&str> = rest.split(',').collect();
+            if let Some(first) = spans.first() {
+                let parts: Vec<&str> = first.split('-').collect();
+                if let Ok(s) = parts[0].trim().parse::<u64>() {
+                    start = s.min(size.saturating_sub(1));
+                    if parts.len() > 1 && !parts[1].trim().is_empty() {
+                        if let Ok(e) = parts[1].trim().parse::<u64>() { end = e.min(size.saturating_sub(1)); }
+                    }
+                    if size > 0 && start <= end { status = "206 Partial Content"; }
+                    else { start = 0; end = size.saturating_sub(1); }
+                }
+            }
+        }
+    }
+    let len = if size == 0 { 0 } else { end - start + 1 };
+    let mut extra = String::new();
+    if status.starts_with("206") {
+        extra.push_str(&format!("Content-Range: bytes {}-{}/{}\r\n", start, end, size));
+    }
+    if fs_query_get(query, "download") == "1" {
+        extra.push_str(&format!("Content-Disposition: attachment; filename*=UTF-8''{}\r\n", url_encode_uri(&name)));
+    }
+    fs_stream_header(stream, status, fs_content_type(&name), len, &extra);
+    if len == 0 { return; }
+    if f.seek(SeekFrom::Start(start)).is_err() { return; }
+    let mut rem = len;
+    let mut buf = [0u8; 65536];
+    while rem > 0 {
+        let take = rem.min(buf.len() as u64) as usize;
+        match f.read(&mut buf[..take]) {
+            Ok(0) => break,
+            Ok(n) => {
+                if stream.write_all(&buf[..n]).is_err() { break; }
+                rem -= n as u64;
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+const fn fs_crc32_table() -> [u32; 256] {
+    let mut t = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut j = 0;
+        while j < 8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB88320 } else { c >> 1 };
+            j += 1;
+        }
+        t[i] = c;
+        i += 1;
+    }
+    t
+}
+static FS_CRC_TABLE: [u32; 256] = fs_crc32_table();
+
+fn fs_crc32_update(crc: u32, data: &[u8]) -> u32 {
+    let mut c = crc;
+    for &b in data { c = FS_CRC_TABLE[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8); }
+    c
+}
+
+fn fs_dos_datetime(ts: i64) -> (u16, u16) {
+    let epoch_1980 = 315532800i64;
+    let days = ((ts.max(epoch_1980) - epoch_1980) / 86400) as u64;
+    let rem_day = ((ts.max(epoch_1980) - epoch_1980) % 86400) as u64;
+    let hours = rem_day / 3600;
+    let mins = (rem_day / 60) % 60;
+    let secs = rem_day % 60;
+    let mut y = 1980u16;
+    let mut rem = days;
+    loop {
+        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        let diy = if leap { 366u64 } else { 365u64 };
+        if rem >= diy { rem -= diy; y += 1; } else { break; }
+    }
+    let mut m = 1u16;
+    for md in [31u64, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        let dim = if m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) { 29 } else { md };
+        if rem >= dim { rem -= dim; m += 1; } else { break; }
+    }
+    let day = (rem + 1) as u16;
+    let time = ((hours << 11) | (mins << 5) | (secs / 2)) as u16;
+    let date = (((y - 1980) << 9) | (m << 5) | day) as u16;
+    (time, date)
+}
+
+fn le16(v: u16) -> [u8; 2] { [v as u8, (v >> 8) as u8] }
+fn le32(v: u32) -> [u8; 4] { [v as u8, (v >> 8) as u8, (v >> 16) as u8, (v >> 24) as u8] }
+
+struct ZipItem {
+    name: String,
+    path: PathBuf,
+    is_dir: bool,
+    size: u64,
+    crc: u32,
+    mtime: i64,
+}
+
+fn fs_collect_zip(p: &Path, arc: &str, out: &mut Vec<ZipItem>, count: &mut usize, total: &mut u64) -> Result<(), String> {
+    if *count > FS_MAX_ZIP_FILES { return Err("打包文件数超过上限 (500)".to_string()); }
+    let md = fs::metadata(p).map_err(|_| "无法读取文件或目录".to_string())?;
+    if md.is_dir() {
+        out.push(ZipItem { name: format!("{}/", arc), path: p.to_path_buf(), is_dir: true, size: 0, crc: 0, mtime: md.mtime() });
+        let rd = fs::read_dir(p).map_err(|_| "无法读取目录".to_string())?;
+        let mut kids: Vec<_> = rd.flatten().collect();
+        kids.sort_by_key(|e| e.file_name());
+        for e in kids {
+            let nm = e.file_name().to_string_lossy().to_string();
+            if nm.starts_with('.') { continue; }
+            if e.file_type().map(|t| t.is_symlink()).unwrap_or(true) { continue; }
+            let sub = format!("{}/{}", arc, nm);
+            fs_collect_zip(&e.path(), &sub, out, count, total)?;
+        }
+    } else {
+        let sz = md.len();
+        *total = total.saturating_add(sz);
+        if *total > FS_MAX_ZIP_BYTES { return Err("打包总大小超过上限 (2GB)".to_string()); }
+        let mut f = fs::File::open(p).map_err(|_| "无法打开文件".to_string())?;
+        let mut buf = [0u8; 65536];
+        let mut crc = 0xFFFFFFFFu32;
+        loop {
+            match f.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => crc = fs_crc32_update(crc, &buf[..n]),
+                Err(_) => break,
+            }
+        }
+        out.push(ZipItem { name: arc.to_string(), path: p.to_path_buf(), is_dir: false, size: sz, crc: crc ^ 0xFFFFFFFF, mtime: md.mtime() });
+        *count += 1;
+    }
+    Ok(())
+}
+
+fn fs_send_zip(stream: &mut TcpStream, cfg: &Config, dir: &Path, items: &[String]) -> Result<(), String> {
+    let mut collected: Vec<ZipItem> = Vec::new();
+    let mut count = 0usize;
+    let mut total = 0u64;
+    if items.is_empty() {
+        let rd = fs::read_dir(dir).map_err(|_| "无法读取目录".to_string())?;
+        let mut kids: Vec<_> = rd.flatten().collect();
+        kids.sort_by_key(|e| e.file_name());
+        for e in kids {
+            let nm = e.file_name().to_string_lossy().to_string();
+            if nm.starts_with('.') { continue; }
+            if e.file_type().map(|t| t.is_symlink()).unwrap_or(true) { continue; }
+            fs_collect_zip(&e.path(), &nm, &mut collected, &mut count, &mut total)?;
+        }
+    } else {
+        for nm in items {
+            let clean = nm.trim_matches('/');
+            if clean.is_empty() || clean.contains("..") { continue; }
+            let p = fs_resolve(&format!("{}/{}", dir.display(), clean), cfg)?;
+            if !p.starts_with(dir) { return Err("路径越界".to_string()); }
+            fs_collect_zip(&p, clean, &mut collected, &mut count, &mut total)?;
+        }
+    }
+    let mut body_len = 0u64;
+    for it in &collected { body_len += 30 + it.name.len() as u64 + if it.is_dir { 0 } else { it.size }; }
+    let cd_len: u64 = collected.iter().map(|it| 46 + it.name.len() as u64).sum();
+    let total_len = body_len + cd_len + 22;
+    let zname = dir.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "download".to_string());
+    let disp = format!("Content-Disposition: attachment; filename*=UTF-8''{}.zip\r\n", url_encode_uri(&zname));
+    fs_stream_header(stream, "200 OK", "application/zip", total_len, &disp);
+
+    let mut cd: Vec<u8> = Vec::with_capacity(cd_len as usize);
+    let mut offset = 0u64;
+    let mut buf = [0u8; 65536];
+    for it in &collected {
+        let nb = it.name.as_bytes();
+        let (t, d) = fs_dos_datetime(it.mtime);
+        let sz32 = it.size.min(u32::MAX as u64) as u32;
+        let local_off = offset;
+        let mut lh = Vec::with_capacity(30 + nb.len());
+        lh.extend_from_slice(&le32(0x04034b50));
+        lh.extend_from_slice(&le16(20));
+        lh.extend_from_slice(&le16(0x0800));
+        lh.extend_from_slice(&le16(0));
+        lh.extend_from_slice(&le16(t));
+        lh.extend_from_slice(&le16(d));
+        lh.extend_from_slice(&le32(it.crc));
+        lh.extend_from_slice(&le32(sz32));
+        lh.extend_from_slice(&le32(sz32));
+        lh.extend_from_slice(&le16(nb.len() as u16));
+        lh.extend_from_slice(&le16(0));
+        lh.extend_from_slice(nb);
+        if stream.write_all(&lh).is_err() { return Ok(()); }
+        offset += lh.len() as u64;
+        if !it.is_dir && it.size > 0 {
+            let mut f = match fs::File::open(&it.path) { Ok(f) => f, Err(_) => return Ok(()) };
+            let mut rem = it.size;
+            while rem > 0 {
+                let take = rem.min(buf.len() as u64) as usize;
+                match f.read(&mut buf[..take]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if stream.write_all(&buf[..n]).is_err() { return Ok(()); }
+                        rem -= n as u64;
+                    }
+                    Err(_) => return Ok(()),
+                }
+            }
+            offset += it.size;
+        }
+        cd.extend_from_slice(&le32(0x02014b50));
+        cd.extend_from_slice(&le16(20));
+        cd.extend_from_slice(&le16(20));
+        cd.extend_from_slice(&le16(0x0800));
+        cd.extend_from_slice(&le16(0));
+        cd.extend_from_slice(&le16(t));
+        cd.extend_from_slice(&le16(d));
+        cd.extend_from_slice(&le32(it.crc));
+        cd.extend_from_slice(&le32(sz32));
+        cd.extend_from_slice(&le32(sz32));
+        cd.extend_from_slice(&le16(nb.len() as u16));
+        cd.extend_from_slice(&le16(0));
+        cd.extend_from_slice(&le16(0));
+        cd.extend_from_slice(&le16(0));
+        cd.extend_from_slice(&le16(0));
+        cd.extend_from_slice(&le32(if it.is_dir { 0x10 } else { 0x20 }));
+        cd.extend_from_slice(&le32(local_off as u32));
+        cd.extend_from_slice(nb);
+    }
+    if stream.write_all(&cd).is_err() { return Ok(()); }
+    let mut eocd = Vec::with_capacity(22);
+    eocd.extend_from_slice(&le32(0x06054b50));
+    eocd.extend_from_slice(&le16(0));
+    eocd.extend_from_slice(&le16(0));
+    eocd.extend_from_slice(&le16(collected.len() as u16));
+    eocd.extend_from_slice(&le16(collected.len() as u16));
+    eocd.extend_from_slice(&le32(cd.len() as u32));
+    eocd.extend_from_slice(&le32(body_len as u32));
+    eocd.extend_from_slice(&le16(0));
+    let _ = stream.write_all(&eocd);
+    Ok(())
+}
+
+fn handle_fs_api(
+    stream: &mut TcpStream,
+    method: &str,
+    path: &str,
+    query: &str,
+    body: &str,
+    cfg: &Config,
+    headers: &HashMap<String, String>,
+) {
+    match (method, path) {
+        ("GET", "/api/fs/roots") => {
+            api_json(stream, "200 OK", &fs_roots_json(cfg));
+        }
+        ("GET", "/api/fs/list") => {
+            match fs_resolve(&fs_query_get(query, "path"), cfg) {
+                Ok(p) => {
+                    let sort = fs_query_get(query, "sort");
+                    let order = fs_query_get(query, "dir");
+                    let folders = fs_query_get(query, "folders");
+                    let filter = fs_query_get(query, "filter");
+                    let hide_dot = fs_query_get(query, "dot") != "1";
+                    api_json(stream, "200 OK", &fs_list_json(&p, &sort, &order, &folders, &filter, hide_dot));
+                }
+                Err(e) => api_json(stream, "400 Bad Request", &j_err(&e)),
+            }
+        }
+        ("GET", "/api/fs/tree") => {
+            match fs_resolve(&fs_query_get(query, "path"), cfg) {
+                Ok(p) => api_json(stream, "200 OK", &fs_tree_json(&p)),
+                Err(e) => api_json(stream, "400 Bad Request", &j_err(&e)),
+            }
+        }
+        ("GET", "/api/fs/search") => {
+            match fs_resolve(&fs_query_get(query, "path"), cfg) {
+                Ok(p) => {
+                    let q = fs_query_get(query, "q");
+                    let lim = fs_query_get(query, "limit").parse::<usize>().unwrap_or(200).min(500);
+                    api_json(stream, "200 OK", &fs_search_json(&p, &q, lim));
+                }
+                Err(e) => api_json(stream, "400 Bad Request", &j_err(&e)),
+            }
+        }
+        ("GET", "/api/fs/preview") => {
+            match fs_resolve(&fs_query_get(query, "path"), cfg) {
+                Ok(p) => {
+                    let max = fs_query_get(query, "max").parse::<usize>().unwrap_or(262144);
+                    api_json(stream, "200 OK", &fs_preview_json(&p, max));
+                }
+                Err(e) => api_json(stream, "400 Bad Request", &j_err(&e)),
+            }
+        }
+        ("GET", "/api/fs/raw") => {
+            match fs_resolve(&fs_query_get(query, "path"), cfg) {
+                Ok(p) => fs_raw(stream, &p, query, headers),
+                Err(e) => api_json(stream, "400 Bad Request", &j_err(&e)),
+            }
+        }
+        ("POST", "/api/fs/zip") => {
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("invalid json")); return; }
+            };
+            let dir_s = v.get("dir").and_then(|x| x.as_str()).unwrap_or("");
+            let dir = match fs_resolve(dir_s, cfg) {
+                Ok(p) => p,
+                Err(e) => { api_json(stream, "400 Bad Request", &j_err(&e)); return; }
+            };
+            if !dir.is_dir() { api_json(stream, "400 Bad Request", &j_err("不是目录")); return; }
+            let items: Vec<String> = v.get("items").and_then(|x| x.as_arr())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            if let Err(e) = fs_send_zip(stream, cfg, &dir, &items) {
+                api_json(stream, "400 Bad Request", &j_err(&e));
+            }
+        }
+        _ => api_json(stream, "404 Not Found", &j_err("not found")),
+    }
+}
+
 // ---------------- System Monitor ----------------
 fn read_trim(path: &str) -> String {
     fs::read(path)
@@ -2829,6 +3473,50 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
 .sys-kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:12px}
 .sys-kv:last-child{border-bottom:none}
 .core-box{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.fs-layout{display:grid;grid-template-columns:230px 1fr;gap:12px;align-items:start}
+.fs-sidebar{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px;max-height:70vh;overflow:auto;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.fs-tree-item{padding:5px 6px;font-size:12px;cursor:pointer;border-radius:5px;display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fs-tree-item:hover{background:#eff6ff;color:var(--blue)}
+.fs-tree-item.active{background:#dbeafe;color:#1d4ed8;font-weight:600}
+.fs-tree-children{padding-left:14px}
+.fs-main{background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.05);overflow:hidden}
+.fs-crumb{padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;background:#f8fafc}
+.fs-crumb a{color:var(--blue);text-decoration:none;cursor:pointer}
+.fs-crumb a:hover{text-decoration:underline}
+.fs-table{width:100%;border-collapse:collapse;font-size:13px}
+.fs-table th,.fs-table td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.fs-table th{background:#f8fafc;color:var(--muted);font-size:12px;font-weight:600;position:sticky;top:0}
+.fs-table tr:hover td{background:#f1f5f9}
+.fs-table tr.sel td{background:#eff6ff}
+.fs-name{display:flex;align-items:center;gap:8px;cursor:pointer;max-width:560px;overflow:hidden;text-overflow:ellipsis}
+.fs-name:hover{color:var(--blue)}
+.fs-badge{display:inline-block;min-width:38px;text-align:center;font-size:10px;font-weight:700;padding:2px 4px;border-radius:4px;background:#e2e8f0;color:#475569;flex-shrink:0}
+.fs-badge.dir{background:#dbeafe;color:#1d4ed8}.fs-badge.image{background:#fce7f3;color:#be185d}
+.fs-badge.video{background:#ede9fe;color:#6d28d9}.fs-badge.audio{background:#dcfce7;color:#15803d}
+.fs-badge.text{background:#fef3c7;color:#b45309}.fs-badge.pdf{background:#fee2e2;color:#b91c1c}
+.fs-badge.archive{background:#ffedd5;color:#c2410c}
+.fs-icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px;padding:14px}
+.fs-icon-card{border:1px solid var(--line);border-radius:8px;padding:10px 6px;text-align:center;cursor:pointer;background:#fff}
+.fs-icon-card:hover{border-color:var(--blue);background:#f8fafc}
+.fs-icon-card.sel{border-color:var(--blue);background:#eff6ff}
+.fs-icon-card .fs-ico{font-size:11px;font-weight:700;letter-spacing:.5px;padding:10px 0;color:var(--muted)}
+.fs-icon-card .fs-cap{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fs-icon-card .fs-sub{font-size:11px;color:var(--muted);margin-top:3px}
+.fs-status{padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);background:#f8fafc;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.fs-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.fs-bar input[type=text]{padding:6px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+.fs-bar select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:13px;background:#fff}
+.fs-bar label{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
+.fs-modal{position:fixed;inset:0;background:rgba(15,23,42,.72);z-index:50;display:flex;align-items:center;justify-content:center;padding:24px}
+.fs-modal-box{background:#fff;border-radius:10px;width:min(94vw,1100px);max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.fs-modal-head{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;font-weight:600}
+.fs-modal-body{padding:14px;overflow:auto;background:#f8fafc;min-height:220px;display:flex;align-items:center;justify-content:center}
+.fs-modal-body img{max-width:100%;max-height:72vh;object-fit:contain}
+.fs-modal-body video,.fs-modal-body audio{max-width:100%;max-height:72vh}
+.fs-modal-body iframe{width:100%;height:72vh;border:none}
+.fs-modal-body pre{margin:0;width:100%;max-height:70vh;overflow:auto;background:#0f172a;color:#e2e8f0;padding:14px;border-radius:6px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.fs-empty{padding:40px;text-align:center;color:var(--muted);font-size:13px}
+@media(max-width:900px){.fs-layout{grid-template-columns:1fr}.fs-sidebar{max-height:180px}}
 </style>
 </head>
 <body>
@@ -2846,6 +3534,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
   <button type="button" class="tab" id="tab-btn-dev" onclick="switchTab('dev')">设备监控</button>
   <button type="button" class="tab" id="tab-btn-frp" onclick="switchTab('frp')">FRP 配置</button>
   <button type="button" class="tab" id="tab-btn-wg" onclick="switchTab('wg')">WireGuard</button>
+  <button type="button" class="tab" id="tab-btn-fs" onclick="switchTab('fs')">文件浏览</button>
 </nav>
 <main id="view-sys">
   <div class="toolbar">
@@ -3232,6 +3921,57 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     </div>
   </div>
 </main>
+<main id="view-fs" style="display:none">
+  <div class="fs-bar">
+    <select id="fs-root" title="快捷位置" onchange="if(this.value)fsLoad(this.value)"></select>
+    <input type="text" id="fs-path" style="min-width:220px;flex:1" placeholder="输入绝对路径后回车" onkeydown="if(event.key==='Enter')fsLoad(gv('fs-path'))">
+    <button class="small" onclick="fsLoad(gv('fs-path'))">前往</button>
+    <button class="secondary small" onclick="fsUp()">上一级</button>
+    <button class="secondary small" onclick="fsLoad(fsState.path,true)">刷新</button>
+    <select id="fs-sort" onchange="fsLoad(fsState.path)" title="排序字段">
+      <option value="name">名称</option><option value="size">大小</option><option value="mtime">修改时间</option><option value="type">类型</option>
+    </select>
+    <button class="secondary small" id="fs-order-btn" onclick="fsToggleOrder()" title="升序/降序">升序</button>
+    <select id="fs-folders" onchange="fsLoad(fsState.path)" title="文件夹位置">
+      <option value="top">文件夹置顶</option><option value="inplace">混合排序</option><option value="bottom">文件夹置底</option>
+    </select>
+    <label><input type="checkbox" id="fs-dot"> 显示隐藏文件</label>
+    <button class="secondary small" id="fs-view-btn" onclick="fsToggleView()">图标视图</button>
+  </div>
+  <div class="fs-bar">
+    <input type="text" id="fs-filter" style="width:180px" placeholder="过滤当前目录..." oninput="fsFilter()">
+    <input type="text" id="fs-query" style="width:180px" placeholder="递归搜索文件名..." onkeydown="if(event.key==='Enter')fsSearch()">
+    <button class="small" onclick="fsSearch()">搜索</button>
+    <button class="secondary small" onclick="fsClearSearch()">退出搜索</button>
+    <span style="flex:1"></span>
+    <button class="secondary small" onclick="fsSelectAll(true)">全选</button>
+    <button class="secondary small" onclick="fsSelectAll(false)">取消选择</button>
+    <button class="small" onclick="fsZipSelected()">下载选中 (ZIP)</button>
+    <button class="secondary small" onclick="fsZipCurrent()">打包当前目录</button>
+  </div>
+  <div class="fs-layout">
+    <div class="fs-sidebar"><div class="fs-tree-item" onclick="fsLoad(fsState.root)">快捷位置</div><div id="fs-tree"></div></div>
+    <div class="fs-main">
+      <div class="fs-crumb" id="fs-crumb"><span class="muted">加载中...</span></div>
+      <div id="fs-content"><div class="fs-empty">加载中...</div></div>
+      <div class="fs-status" id="fs-status"><span></span><span></span></div>
+    </div>
+  </div>
+</main>
+<div id="fs-preview" class="fs-modal" style="display:none" onclick="if(event.target===this)fsClosePreview()">
+  <div class="fs-modal-box">
+    <div class="fs-modal-head">
+      <span id="fs-prev-title">预览</span>
+      <span>
+        <button class="secondary small" onclick="fsPrevFile(-1)">上一个</button>
+        <button class="secondary small" onclick="fsPrevFile(1)">下一个</button>
+        <button class="small" onclick="fsDownloadRaw(fsState.prevPath,true)">下载</button>
+        <button class="secondary small" onclick="fsClosePreview()">关闭</button>
+      </span>
+    </div>
+    <div class="fs-modal-body" id="fs-prev-body"></div>
+  </div>
+</div>
 <div id="toast" class="toast"></div>
 <script>
 let DATA=null, expanded=new Set(), editing=false, editingMac=null;
@@ -3323,13 +4063,16 @@ function switchTab(t){
   document.getElementById('view-devices').style.display=t==='dev'?'':'none';
   document.getElementById('view-frp').style.display=t==='frp'?'':'none';
   document.getElementById('view-wg').style.display=t==='wg'?'':'none';
+  document.getElementById('view-fs').style.display=t==='fs'?'':'none';
   document.getElementById('tab-btn-sys').className='tab'+(t==='sys'?' active':'');
   document.getElementById('tab-btn-dev').className='tab'+(t==='dev'?' active':'');
   document.getElementById('tab-btn-frp').className='tab'+(t==='frp'?' active':'');
   document.getElementById('tab-btn-wg').className='tab'+(t==='wg'?' active':'');
+  document.getElementById('tab-btn-fs').className='tab'+(t==='fs'?' active':'');
   if(t==='sys'){sysLoad(false)}
   if(t==='frp'){frpReloadOverview();frpLoadStatus(true)}
   if(t==='wg'){wgLoad(true)}
+  if(t==='fs'){fsInit()}
 }
 function switchFrpSub(s){
   for(const k of ['ov','srv','cli']){
@@ -3899,6 +4642,176 @@ function renderSysProcs(){
 sysLoad();
 setInterval(()=>{if(curTab==='sys'&&!document.hidden&&document.getElementById('sys-auto').checked)sysLoad()},5000);
 </script>
+<script>
+const fsState={roots:[],root:'',path:'',entries:[],selected:new Set(),view:'list',order:'asc',previewPath:'',previewList:[],searchMode:false,searchResults:[],loading:false};
+const fsKindLabel={dir:'DIR',image:'IMG',video:'VID',audio:'AUD',text:'TXT',pdf:'PDF',archive:'ZIP',file:'FILE'};
+function fsFmtSize(n){if(n<1024)return n+' B';const u=['KB','MB','GB','TB'];let v=n/1024,k=0;while(v>=1024&&k<3){v/=1024;k++}return v.toFixed(1)+' '+u[k]}
+function fsFmtTime(ts){if(!ts)return '-';const d=new Date(ts*1000),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`}
+async function fsJson(url,opt){const r=await fetch(url,opt);const d=await r.json();if(!d.ok)throw new Error(d.error||'请求失败');return d}
+async function fsInit(){
+  if(fsState.roots.length){if(fsState.path)fsLoad(fsState.path);return}
+  try{
+    const d=await fsJson('/api/fs/roots');
+    fsState.roots=d.roots||[];
+    const sel=document.getElementById('fs-root');
+    sel.innerHTML=fsState.roots.map(r=>`<option value="${esc(r)}">${esc(r)}</option>`).join('');
+    fsState.root=fsState.roots[0]||'/';
+    await fsLoad(fsState.root);
+  }catch(e){document.getElementById('fs-content').innerHTML=`<div class="fs-empty">${esc(e.message)}</div>`}
+}
+function fsParams(){
+  const p=new URLSearchParams();
+  p.set('path',fsState.path);
+  p.set('sort',gv('fs-sort')||'name');
+  p.set('dir',fsState.order);
+  p.set('folders',gv('fs-folders')||'top');
+  if(document.getElementById('fs-dot').checked)p.set('dot','1');
+  return p.toString();
+}
+async function fsLoad(path,keepFilter){
+  if(!path||fsState.loading)return;
+  fsState.loading=true;
+  try{
+    const p=new URLSearchParams({path:path,sort:gv('fs-sort')||'name',dir:fsState.order,folders:gv('fs-folders')||'top'});
+    if(document.getElementById('fs-dot').checked)p.set('dot','1');
+    const d=await fsJson('/api/fs/list?'+p.toString());
+    fsState.path=d.path;fsState.entries=d.entries||[];fsState.selected.clear();fsState.searchMode=false;
+    if(!keepFilter)document.getElementById('fs-filter').value='';
+    document.getElementById('fs-path').value=d.path;
+    const best=fsState.roots.filter(r=>d.path===r||d.path.startsWith(r+'/')).sort((a,b)=>b.length-a.length)[0];
+    if(best){fsState.root=best;sv('fs-root',best)}
+    fsCrumb(d.path);fsRender();fsTreeRender();
+  }catch(e){document.getElementById('fs-content').innerHTML=`<div class="fs-empty">${esc(e.message)}</div>`;toast(e.message)}
+  fsState.loading=false;
+}
+function fsUp(){if(fsState.path&&fsState.path!=='/'){const p=fsState.path.replace(/\/+$/,'');const i=p.lastIndexOf('/');fsLoad(i>0?p.slice(0,i):'/')}}
+function fsCrumb(path){
+  const parts=path.split('/').filter(Boolean);
+  let cur='';
+  fsState.crumbs=['/'];
+  const items=[`<a onclick="fsGoCrumb(0)">/</a>`];
+  for(const s of parts){cur+='/'+s;fsState.crumbs.push(cur);items.push(`<span class="muted">/</span><a onclick="fsGoCrumb(${fsState.crumbs.length-1})">${esc(s)}</a>`)}
+  document.getElementById('fs-crumb').innerHTML=items.join('');
+}
+function fsGoCrumb(i){fsLoad(fsState.crumbs[i]||'/')}
+function fsVisible(){
+  const f=(document.getElementById('fs-filter').value||'').toLowerCase();
+  const src=fsState.searchMode?fsState.searchResults:fsState.entries;
+  return f?src.filter(e=>e.name.toLowerCase().includes(f)):src;
+}
+function fsRender(){
+  const items=fsVisible();
+  const box=document.getElementById('fs-content');
+  const status=document.getElementById('fs-status');
+  if(fsState.searchMode){
+    status.innerHTML=`<span>搜索结果：${items.length} 项${fsState.searchTruncated?' (已截断)':''}</span><span>点击名称进入目录或预览</span>`;
+  }else{
+    let dirs=0,files=0,sz=0;
+    for(const e of fsState.entries){if(e.dir)dirs++;else{files++;sz+=e.size}}
+    status.innerHTML=`<span>${dirs} 个文件夹 · ${files} 个文件 · 合计 ${fsFmtSize(sz)}</span><span>已选 ${fsState.selected.size} 项 · 只读浏览</span>`;
+  }
+  if(!items.length){box.innerHTML='<div class="fs-empty">没有匹配的文件或目录</div>';return}
+  if(fsState.view==='icons'){
+    box.innerHTML='<div class="fs-icons">'+items.map((e,idx)=>{
+      const sel=fsState.selected.has(e.path)?' sel':'';
+      return `<div class="fs-icon-card${sel}" onclick="fsToggleSelIdx(${idx})" ondblclick="fsOpenIdx(${idx})">
+        <div class="fs-ico"><span class="fs-badge ${e.kind}">${fsKindLabel[e.kind]||'FILE'}</span></div>
+        <div class="fs-cap" title="${esc(e.name)}">${esc(e.name)}</div>
+        <div class="fs-sub">${e.dir?'文件夹':fsFmtSize(e.size)}</div>
+      </div>`
+    }).join('')+'</div>';
+  }else{
+    box.innerHTML='<div class="table-wrap"><table class="fs-table"><thead><tr><th style="width:32px"></th><th>名称</th><th style="width:110px">大小</th><th style="width:140px">修改时间</th><th style="width:70px">类型</th><th style="width:70px">权限</th><th style="width:56px"></th></tr></thead><tbody>'+
+    items.map((e,idx)=>{
+      const sel=fsState.selected.has(e.path)?' sel':'';
+      return `<tr class="${sel}"><td><input type="checkbox" ${sel?'checked':''} onchange="fsToggleSelIdx(${idx},this.checked)"></td>
+      <td><div class="fs-name" onclick="fsOpenIdx(${idx})" title="${esc(e.path)}"><span class="fs-badge ${e.kind}">${fsKindLabel[e.kind]||'FILE'}</span><span>${esc(e.name)}</span></div></td>
+      <td class="muted">${e.dir?'—':fsFmtSize(e.size)}</td>
+      <td class="muted">${fsFmtTime(e.mtime)}</td>
+      <td class="muted">${esc(e.kind)}</td>
+      <td class="muted">${esc(e.perm)}</td>
+      <td>${e.dir?'':`<button class="secondary small" onclick="fsDownloadIdx(${idx})">下载</button>`}</td></tr>`
+    }).join('')+'</tbody></table></div>';
+  }
+}
+function fsToggleSelIdx(i,on){const e=fsVisible()[i];if(!e)return;if(on===undefined)on=!fsState.selected.has(e.path);if(on)fsState.selected.add(e.path);else fsState.selected.delete(e.path);fsRender()}
+function fsOpenIdx(i){const e=fsVisible()[i];if(e)fsOpen(e.path,e.dir)}
+function fsDownloadIdx(i){const e=fsVisible()[i];if(e)fsDownloadRaw(e.path,true)}
+function fsSelectAll(on){fsState.selected.clear();if(on)for(const e of fsVisible())fsState.selected.add(e.path);fsRender()}
+function fsOpen(path,dir){if(dir)fsLoad(path);else fsPreview(path)}
+function fsToggleOrder(){fsState.order=fsState.order==='asc'?'desc':'asc';document.getElementById('fs-order-btn').textContent=fsState.order==='asc'?'升序':'降序';if(!fsState.searchMode)fsLoad(fsState.path)}
+function fsToggleView(){fsState.view=fsState.view==='list'?'icons':'list';document.getElementById('fs-view-btn').textContent=fsState.view==='list'?'图标视图':'列表视图';fsRender()}
+function fsFilter(){fsRender()}
+function fsDownloadRaw(path,dl){window.location.href='/api/fs/raw?path='+encodeURIComponent(path)+(dl?'&download=1':'')}
+async function fsPreview(path){
+  fsState.previewPath=path;
+  const e=(fsState.searchMode?fsState.searchResults:fsState.entries).find(x=>x.path===path);
+  const kind=e?e.kind:'file';
+  fsState.previewList=fsVisible().filter(x=>!x.dir&&x.kind===kind).map(x=>x.path);
+  document.getElementById('fs-prev-title').textContent=e?e.name:path.split('/').pop();
+  const body=document.getElementById('fs-prev-body');
+  const raw='/api/fs/raw?path='+encodeURIComponent(path);
+  if(kind==='image'){body.innerHTML=`<img src="${raw}" alt="${esc(e?e.name:'')}">`}
+  else if(kind==='video'){body.innerHTML=`<video controls preload="metadata" src="${raw}"></video>`}
+  else if(kind==='audio'){body.innerHTML=`<audio controls preload="metadata" src="${raw}"></audio>`}
+  else if(kind==='pdf'){body.innerHTML=`<iframe src="${raw}"></iframe>`}
+  else if(kind==='text'){
+    body.innerHTML='<div class="muted">加载中...</div>';
+    try{const d=await fsJson('/api/fs/preview?path='+encodeURIComponent(path));body.innerHTML=`<pre>${esc(d.text)}</pre>${d.truncated?`<div class="muted" style="margin-top:6px">文件较大，仅显示前 ${fsFmtSize(d.text.length)} 预览</div>`:''}`}
+    catch(err){body.innerHTML=`<div class="fs-empty">${esc(err.message)}</div>`}
+  }else{body.innerHTML=`<div class="fs-empty">此类型不支持在线预览，可点击右上角下载</div>`}
+  document.getElementById('fs-preview').style.display='flex';
+}
+function fsClosePreview(){document.getElementById('fs-preview').style.display='none';const b=document.getElementById('fs-prev-body');b.innerHTML='';fsState.previewPath=''}
+function fsPrevFile(step){
+  const list=fsState.previewList;if(!list.length)return;
+  const i=list.indexOf(fsState.previewPath);const n=(i+step+list.length)%list.length;fsPreview(list[n]);
+}
+async function fsSearch(){
+  const q=(document.getElementById('fs-query').value||'').trim();
+  if(!q){document.getElementById('fs-filter').value='';fsState.searchMode=false;fsRender();return}
+  try{
+    const d=await fsJson('/api/fs/search?path='+encodeURIComponent(fsState.path)+'&q='+encodeURIComponent(q)+'&limit=200');
+    fsState.searchMode=true;fsState.searchResults=d.results||[];fsState.searchTruncated=d.truncated;
+    fsState.selected.clear();fsRender();toast(`找到 ${fsState.searchResults.length} 项`);
+  }catch(e){toast(e.message)}
+}
+function fsClearSearch(){document.getElementById('fs-query').value='';document.getElementById('fs-filter').value='';fsState.searchMode=false;fsRender()}
+async function fsZip(items,label){
+  if(!items.length){toast('请先选择文件或文件夹');return}
+  try{
+    toast('正在生成 ZIP...');
+    const r=await fetch('/api/fs/zip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir:fsState.path,items:items})});
+    if(!r.ok){const d=await r.json().catch(()=>({error:'打包失败'}));throw new Error(d.error||'打包失败')}
+    const blob=await r.blob();
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(label||'download')+'.zip';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  }catch(e){toast(e.message)}
+}
+function fsZipSelected(){const items=[...fsState.selected].map(p=>p.startsWith(fsState.path+'/')?p.slice(fsState.path.length+1):p.split('/').pop());fsZip(items,fsState.path.split('/').pop()||'download')}
+function fsZipCurrent(){fsZip([],fsState.path.split('/').pop()||'download')}
+async function fsTreeRender(){
+  const el=document.getElementById('fs-tree');el.innerHTML='<div class="muted" style="padding:6px;font-size:12px">目录树加载中...</div>';
+  const roots=fsState.roots.filter(r=>fsState.path===r||fsState.path.startsWith(r+'/'));
+  const base=roots.sort((a,b)=>b.length-a.length)[0]||fsState.root;
+  if(!base){el.innerHTML='';return}
+  try{
+    const d=await fsJson('/api/fs/tree?path='+encodeURIComponent(base));
+    fsState.treePaths=[base].concat((d.dirs||[]).map(x=>x.path));
+    el.innerHTML=fsState.treePaths.map((p,i)=>
+      `<div class="fs-tree-item ${fsState.path===p?'active':''}" onclick="fsTreeGo(${i})">${i===0?esc(p):'↳ '+esc((d.dirs||[])[i-1].name)}</div>`
+    ).join('');
+  }catch(e){el.innerHTML=''}
+}
+function fsTreeGo(i){if(fsState.treePaths&&fsState.treePaths[i])fsLoad(fsState.treePaths[i])}
+document.addEventListener('keydown',e=>{
+  if(document.getElementById('fs-preview').style.display==='flex'){
+    if(e.key==='Escape')fsClosePreview();
+    else if(e.key==='ArrowLeft')fsPrevFile(-1);
+    else if(e.key==='ArrowRight')fsPrevFile(1);
+  }
+});
+</script>
 </body>
 </html>"###;
 
@@ -3909,6 +4822,7 @@ fn main() {
         interval: 30,
         data: state_path_global().to_string(),
         title: "内网设备监控 · 比特米盒".to_string(),
+        fs_root: String::new(),
     };
     let args: Vec<String> = std::env::args().collect();
     let mut i = 1;
@@ -3919,6 +4833,7 @@ fn main() {
             "--interval" => cfg.interval = args[i + 1].parse().unwrap_or(30),
             "--data" => cfg.data = args[i + 1].clone(),
             "--title" => cfg.title = args[i + 1].clone(),
+            "--root" => cfg.fs_root = args[i + 1].clone(),
             _ => {}
         }
         i += 2;
