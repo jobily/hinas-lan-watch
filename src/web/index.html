@@ -772,6 +772,8 @@ refresh();
 setInterval(()=>{if(document.getElementById('auto').checked)refresh()},10000);
 </script>
 <script>
+const IS_WIN=/Windows/i.test((navigator.userAgent||'')+' '+(navigator.platform||''));
+const WIN_UNSUPPORTED='Windows 版仅提供系统状态、设备监控与文件浏览；FRP / WireGuard 系统服务配置请使用 Linux 版。';
 let frpData=null, frpStatus=null, curTab='sys';
 function gv(id){return document.getElementById(id).value}
 function sv(id,v){document.getElementById(id).value=(v===undefined||v===null?'':v)}
@@ -800,6 +802,7 @@ function switchFrpSub(s){
 }
 function frpBanner(msg,kind){
   const b=document.getElementById('frp-banner');
+  if(IS_WIN){b.className='fbanner';b.style.display='block';b.textContent=WIN_UNSUPPORTED;return}
   b.className='fbanner '+(kind||'');
   b.style.display=msg?'block':'none';
   b.textContent=msg||'';
@@ -1001,6 +1004,7 @@ setInterval(()=>{if(curTab==='frp'){frpLoadStatus(false);fillLanPick()}},10000);
 let wgData=null, wgIface='wg0', wgFocusInput=false;
 function wgBanner(msg,kind){
   const b=document.getElementById('wg-banner');
+  if(IS_WIN){b.className='fbanner';b.style.display='block';b.textContent=WIN_UNSUPPORTED;return}
   b.className='fbanner '+(kind||'');
   b.style.display=msg?'block':'none';
   b.textContent=msg||'';
