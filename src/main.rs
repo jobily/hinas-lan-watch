@@ -3276,7 +3276,7 @@ fn sys_overview_json_uncached() -> String {
         if p.state == "Z" { continue; }
         let j1 = match &long_prev {
             Some(pmap) => pmap.get(&p.pid).copied().unwrap_or_else(|| p1_map.get(&p.pid).copied().unwrap_or(p.jiffies)),
-            None => p1_map.get(&p.pid).copied().unwrap_or(p.jiffies),
+            None => p.jiffies, // first sample has no baseline: show 0 instead of self-observation spike
         };
         let dj = p.jiffies.saturating_sub(j1);
         let denom = if long_dtot > 0 { long_dtot } else { dtot };
