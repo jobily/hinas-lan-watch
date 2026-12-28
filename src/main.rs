@@ -2564,7 +2564,7 @@ fn fs_preview_json(p: &Path, max: usize) -> String {
     while end > 0 && std::str::from_utf8(&buf[..end]).is_err() { end -= 1; }
     let text = String::from_utf8_lossy(&buf[..end]).into_owned();
     format!("{{\"ok\":true,\"text\":{},\"size\":{},\"truncated\":{}}}",
-        json_esc(&text), md.len(), md.len() > end as u64)
+        jstr(&text), md.len(), md.len() > end as u64)
 }
 
 fn fs_stream_header(stream: &mut TcpStream, status: &str, ctype: &str, len: u64, extra: &str) {
