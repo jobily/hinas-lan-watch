@@ -1,3 +1,5 @@
+//! HTTP/1.1 request parsing and top-level router.
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -8,22 +10,6 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use crate::common::*;
-use crate::config::*;
-use crate::frp::*;
-use crate::wireguard::*;
-use crate::fs_browser::*;
-use crate::sysmon::*;
-use crate::web_ui::*;
-
-//! HTTP/1.1 request parsing and top-level router.
-
-use std::collections::HashMap;
-use std::fs;
-use std::io::BufReader;
-use std::net::TcpStream;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 
 use crate::common::*;
 use crate::config::*;
