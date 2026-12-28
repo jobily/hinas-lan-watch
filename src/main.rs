@@ -5,7 +5,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_HISTORY: usize = 200;
 const OFFLINE_AFTER_MISSES: u32 = 4;
@@ -663,6 +663,27 @@ fn run_cmd(cmd: &str, args: &[&str]) -> (bool, String) {
         }
         Err(e) => (false, format!("{}", e)),
     }
+}
+
+// Short-lived cache for expensive shell commands used by the system status tab.
+// Avoids forking systemctl/docker/df/lsblk/ip on every 3-5s UI refresh.
+static CMD_CACHE: Mutex<HashMap<String, (Instant, String)>> = Mutex::new(HashMap::new());
+
+fn cached_cmd(ttl_ms: u64, cmd: &str, args: &[&str]) -> String {
+    let key = format!("{} {}", cmd, args.join(" "));
+    let now = Instant::now();
+    if let Ok(g) = CMD_CACHE.lock() {
+        if let Some((ts, out)) = g.get(&key) {
+            if now.duration_since(*ts).as_millis() < ttl_ms as u128 {
+                return out.clone();
+            }
+        }
+    }
+    let out = run_cmd(cmd, args).1;
+    if let Ok(mut g) = CMD_CACHE.lock() {
+        g.insert(key, (now, out.clone()));
+    }
+    out
 }
 
 fn svc_active(svc: &str) -> bool {
@@ -2329,9 +2350,8 @@ fn snapshot_procs() -> Vec<RawProc> {
         let stime: u64 = rest[12].parse().unwrap_or(0);
         let threads: u64 = rest[17].parse().unwrap_or(0);
         let rss_pages: u64 = rest[21].parse::<i64>().unwrap_or(0).max(0) as u64;
-        let cmd_raw = fs::read(format!("/proc/{}/cmdline", pid)).unwrap_or_default();
-        let cmdline = String::from_utf8_lossy(&cmd_raw).replace('\0', " ").trim().to_string();
-        list.push(RawProc { pid, comm, state, jiffies: utime + stime, rss_pages, threads, cmdline });
+        // cmdline is read lazily only for the processes actually displayed
+        list.push(RawProc { pid, comm, state, jiffies: utime + stime, rss_pages, threads, cmdline: String::new() });
     }
     list
 }
@@ -2343,8 +2363,26 @@ fn handle_sys_api(stream: &mut TcpStream, method: &str, path: &str, _query: &str
     }
 }
 
+// Short TTL response cache: multiple/tab-refresh requests within 2s reuse the last snapshot.
+static SYS_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
 fn sys_overview_json() -> String {
-    let page_size: f64 = run_cmd("getconf", &["PAGESIZE"]).1.trim().parse::<f64>().unwrap_or(4096.0);
+    if let Ok(g) = SYS_CACHE.lock() {
+        if let Some((ts, ref body)) = *g {
+            if ts.elapsed().as_millis() < 2000 {
+                return body.clone();
+            }
+        }
+    }
+    let body = sys_overview_json_uncached();
+    if let Ok(mut g) = SYS_CACHE.lock() {
+        *g = Some((Instant::now(), body.clone()));
+    }
+    body
+}
+
+fn sys_overview_json_uncached() -> String {
+    let page_size: f64 = 4096.0;
 
     // --- sample t1 ---
     let cpu1 = read_cpu_jiffies();
@@ -2353,7 +2391,7 @@ fn sys_overview_json() -> String {
     for p in &p1 {
         p1_map.insert(p.pid, p.jiffies);
     }
-    thread::sleep(Duration::from_millis(300));
+    thread::sleep(Duration::from_millis(150));
     // --- sample t2 ---
     let cpu2 = read_cpu_jiffies();
     let p2 = snapshot_procs();
@@ -2476,19 +2514,23 @@ fn sys_overview_json() -> String {
     }
     let hostname = {
         let h = read_trim("/proc/sys/kernel/hostname");
-        if h.is_empty() { run_cmd("hostname", &[]).1 } else { h }
+        if h.is_empty() { read_trim("/etc/hostname") } else { h }
     };
-    let kernel = run_cmd("uname", &["-r"]).1;
-    let arch = run_cmd("uname", &["-m"]).1;
+    let kernel = {
+        let k = read_trim("/proc/sys/kernel/osrelease");
+        if k.is_empty() { cached_cmd(60000, "uname", &["-r"]) } else { k }
+    };
+    let arch = match std::env::consts::ARCH {
+        "arm" => "armv7l".to_string(),
+        other => other.to_string(),
+    };
     let ncores_actual = if cores_cpuinfo > 0 { cores_cpuinfo } else { ncores };
 
     // Storage (df)
     let mut disks_json = String::from("[");
     let mut dcount = 0;
-    let df_out = {
-        let r = run_cmd("df", &["-hPT"]);
-        if r.0 { r.1 } else { run_cmd("df", &["-hP"]).1 }
-    };
+    let mut df_out = cached_cmd(8000, "df", &["-hPT"]);
+    if df_out.is_empty() { df_out = cached_cmd(8000, "df", &["-hP"]); }
     let mut seen_mounts: HashSet<String> = HashSet::new();
     for (idx, line) in df_out.lines().enumerate() {
         if idx == 0 || line.trim().is_empty() { continue; }
@@ -2515,13 +2557,10 @@ fn sys_overview_json() -> String {
     }
     disks_json.push(']');
 
-    let lsblk = {
-        let r = run_cmd("lsblk", &["-o", "NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT"]);
-        if r.0 { r.1 } else { String::new() }
-    };
+    let lsblk = cached_cmd(15000, "lsblk", &["-o", "NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT"]);
 
     // Network interfaces
-    let ip_out = run_cmd("ip", &["-4", "-o", "addr"]).1;
+    let ip_out = cached_cmd(8000, "ip", &["-4", "-o", "addr"]);
     let mut nets_json = String::from("[");
     let mut ncount = 0;
     if let Ok(rd) = fs::read_dir("/sys/class/net") {
@@ -2584,7 +2623,9 @@ fn sys_overview_json() -> String {
     for (i, (cp, mm, p)) in selected.iter().enumerate() {
         if i > 0 { procs_json.push(','); }
         let mp = if total_mem_kb > 0.0 { 100.0 * (p.rss_pages as f64 * page_size / 1024.0) / total_mem_kb } else { 0.0 };
-        let mut cmd_disp = if p.cmdline.is_empty() { format!("[{}]", p.comm) } else { p.cmdline.clone() };
+        let cmd_raw = fs::read(format!("/proc/{}/cmdline", p.pid)).unwrap_or_default();
+        let cmdline = String::from_utf8_lossy(&cmd_raw).replace('\0', " ").trim().to_string();
+        let mut cmd_disp = if cmdline.is_empty() { format!("[{}]", p.comm) } else { cmdline };
         if cmd_disp.chars().count() > 110 {
             cmd_disp = cmd_disp.chars().take(110).collect::<String>() + "...";
         }
@@ -2597,7 +2638,7 @@ fn sys_overview_json() -> String {
 
     // Services (active or failed)
     let mut services_json = String::from("[");
-    let s_out = run_cmd("systemctl", &["list-units", "--type=service", "--all", "--no-legend", "--no-pager"]).1;
+    let s_out = cached_cmd(10000, "systemctl", &["list-units", "--type=service", "--all", "--no-legend", "--no-pager"]);
     let mut s_items: Vec<(bool, String, String, String, String)> = Vec::new();
     for line in s_out.lines() {
         let mut t = line.trim_start();
@@ -2640,7 +2681,7 @@ fn sys_overview_json() -> String {
 
     // Docker containers
     let mut docker_json = String::from("[");
-    let d_out = run_cmd("timeout", &["4", "docker", "ps", "--format", "{{.Names}}|{{.Status}}|{{.Image}}"]).1;
+    let d_out = cached_cmd(10000, "timeout", &["4", "docker", "ps", "--format", "{{.Names}}|{{.Status}}|{{.Image}}"]);
     let mut dcount2 = 0;
     for line in d_out.lines() {
         let parts: Vec<&str> = line.split('|').collect();
@@ -3823,7 +3864,7 @@ function renderSysProcs(){
   ).join('')||'<tr><td colspan="6" class="muted">没有匹配的进程</td></tr>';
 }
 sysLoad();
-setInterval(()=>{if(curTab==='sys'&&document.getElementById('sys-auto').checked)sysLoad()},3000);
+setInterval(()=>{if(curTab==='sys'&&!document.hidden&&document.getElementById('sys-auto').checked)sysLoad()},5000);
 </script>
 </body>
 </html>"###;
