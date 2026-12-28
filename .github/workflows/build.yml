@@ -1,4 +1,5 @@
-name: build-aarch64
+name: build-lan_watch
+
 on:
   push:
     branches: [main]
@@ -9,20 +10,70 @@ permissions:
 
 jobs:
   build:
+    name: Build ${{ matrix.output }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-unknown-linux-musl
+            output: lan_watch_aarch64
+          - arch: armv7
+            target: armv7-unknown-linux-musleabihf
+            output: lan_watch_armv7
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust target
-        run: rustup target add aarch64-unknown-linux-musl
+        run: rustup target add ${{ matrix.target }}
       - name: Build static binary
         run: |
+          set -euxo pipefail
           mkdir -p dist
-          rustc --edition 2021 -O -C strip=symbols -C linker=rust-lld --target aarch64-unknown-linux-musl src/main.rs -o dist/lan_watch
-          ls -lh dist/lan_watch
-          file dist/lan_watch
+          rustc --edition 2021 -O -C strip=symbols -C linker=rust-lld \
+            --target ${{ matrix.target }} src/main.rs -o dist/${{ matrix.output }}
+          ls -lh dist/${{ matrix.output }}
+          file dist/${{ matrix.output }}
+          test $(stat -c%s dist/${{ matrix.output }}) -gt 200000
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.output }}
+          path: dist/${{ matrix.output }}
+          if-no-files-found: error
+
+  release:
+    name: Publish combined Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify artifacts
+        run: |
+          set -euxo pipefail
+          ls -lh dist
+          file dist/lan_watch_aarch64 dist/lan_watch_armv7
+          test -s dist/lan_watch_aarch64
+          test -s dist/lan_watch_armv7
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.$(date +%s)"
-          gh release create "$TAG" dist/lan_watch --title "lan_watch $TAG" --notes "Static aarch64-musl build of lan_watch" --latest
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="v1.0-${SHORT_SHA}"
+          NOTES=$(printf 'Static musl builds of lan_watch (commit %s):\n- lan_watch_aarch64: aarch64-unknown-linux-musl (HiNAS / 我家云)\n- lan_watch_armv7: armv7-unknown-linux-musleabihf (OneCloud / 玩客云 wanos)' "$SHORT_SHA")
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/lan_watch_aarch64 dist/lan_watch_armv7 \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/lan_watch_aarch64 dist/lan_watch_armv7 \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "lan_watch $TAG" \
+              --notes "$NOTES" --latest
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest
