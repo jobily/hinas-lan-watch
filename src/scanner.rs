@@ -73,6 +73,17 @@ fn norm_mac(mac: &str) -> String {
     mac.trim().replace('-', ":").to_lowercase()
 }
 
+/// Stable locally-administered pseudo-MAC for hosts reachable over L3 routes
+/// (e.g. WireGuard / VPN) where no ARP entry exists on this machine.
+fn virtual_mac(ip: &str) -> String {
+    let o: Vec<u8> = ip.split('.').filter_map(|s| s.parse::<u8>().ok()).collect();
+    if o.len() == 4 {
+        format!("02:00:{:02x}:{:02x}:{:02x}:{:02x}", o[0], o[1], o[2], o[3])
+    } else {
+        format!("02:00:00:00:00:00")
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
@@ -109,9 +120,9 @@ pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
     map
 }
 
-fn detect_local_ip() -> Option<String> {
+fn detect_local_ip(subnet: &str) -> Option<String> {
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("192.168.1.1:80").is_ok() {
+        if sock.connect(format!("{}.1:80", subnet)).is_ok() {
             return sock.local_addr().ok().map(|a| a.ip().to_string());
         }
     }
@@ -119,7 +130,7 @@ fn detect_local_ip() -> Option<String> {
 }
 
 #[cfg(unix)]
-pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
+pub(crate) fn local_net_info(subnet: &str) -> (Option<String>, Option<String>) {
     let mut local_ip = None;
     let mut iface = None;
     if let Ok(content) = fs::read_to_string("/proc/net/route") {
@@ -131,7 +142,7 @@ pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
             }
         }
     }
-    local_ip = detect_local_ip();
+    local_ip = detect_local_ip(subnet);
     let mut local_mac = None;
     let candidates: Vec<String> = iface.clone().into_iter().chain(vec!["wlan0".to_string(), "eth0".to_string()]).collect();
     for name in candidates {
@@ -144,8 +155,8 @@ pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
 }
 
 #[cfg(windows)]
-pub(crate) fn local_net_info() -> (Option<String>, Option<String>) {
-    let local_ip = detect_local_ip();
+pub(crate) fn local_net_info(subnet: &str) -> (Option<String>, Option<String>) {
+    let local_ip = detect_local_ip(subnet);
     let mut local_mac = None;
     let out = cached_cmd(60000, "getmac", &["/fo", "csv", "/nh"]);
     for line in out.lines() {
@@ -170,14 +181,17 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, subnet: &str, data_path: &str)
     let mut online_ips = ping_ok;
     online_ips.extend(tcp_ok);
 
-    let (self_ip, self_mac) = local_net_info();
+    let (self_ip, self_mac) = local_net_info(subnet);
     if let Some(sip) = &self_ip { online_ips.insert(sip.clone()); }
 
     let mut found: HashMap<String, String> = HashMap::new();
     for ip in &online_ips {
-        if let Some(mac) = arp.get(ip) {
-            found.insert(mac.clone(), ip.clone());
-        }
+        let mac = if self_ip.as_deref() == Some(ip.as_str()) {
+            self_mac.clone().unwrap_or_else(|| virtual_mac(ip))
+        } else {
+            arp.get(ip).cloned().unwrap_or_else(|| virtual_mac(ip))
+        };
+        found.insert(mac, ip.clone());
     }
     if let (Some(sip), Some(smac)) = (&self_ip, &self_mac) {
         found.insert(smac.clone(), sip.clone());
@@ -187,7 +201,8 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, subnet: &str, data_path: &str)
     {
         let mut g = st.lock().unwrap();
         for (mac, ip) in &found {
-            let is_self = self_mac.as_deref() == Some(mac.as_str());
+            let is_self = self_mac.as_deref() == Some(mac.as_str())
+                || self_ip.as_deref() == Some(ip.as_str());
             let entry = g.devices.entry(mac.clone()).or_insert_with(|| Device::new(mac.clone(), ip.clone(), now, is_self));
             entry.is_self = is_self;
             entry.ip = ip.clone();
