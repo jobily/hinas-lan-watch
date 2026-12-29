@@ -21,10 +21,17 @@ mod sysmon;
 mod web_ui;
 #[cfg(windows)]
 mod sysmon_win;
+mod frp_toml;
 #[cfg(unix)]
 mod frp;
 #[cfg(unix)]
 mod wireguard;
+#[cfg(windows)]
+mod frp_win;
+#[cfg(windows)]
+mod wireguard_win;
+#[cfg(windows)]
+mod win_svc;
 
 use std::net::TcpListener;
 use std::sync::{Arc, Condvar, Mutex};

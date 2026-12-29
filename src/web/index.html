@@ -291,7 +291,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
   <div id="frp-banner" class="fbanner"></div>
 
   <div class="fgrid">
-    <div class="fcard" style="margin-bottom:0">
+    <div class="fcard" id="frp-s-card" style="margin-bottom:0">
       <h3>本机 frps 服务端 <span id="frp-s-state" class="pill">读取中</span></h3>
       <div class="muted" id="frp-s-meta" style="margin-bottom:10px">-</div>
       <div class="toolbar" style="margin-bottom:0">
@@ -322,18 +322,18 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
 
   <div id="sp-ov">
     <div class="fcard">
-      <h3>frps Dashboard 在线隧道 <span class="muted" id="frp-t-count"></span></h3>
+      <h3 id="frp-ov-dash-title">frps Dashboard 在线隧道 <span class="muted" id="frp-t-count"></span></h3>
       <div class="muted" id="frp-sinfo" style="margin-bottom:10px">加载中…</div>
-      <div class="table-wrap">
+      <div class="table-wrap" id="frp-ov-dash-table">
         <table class="ftable">
           <thead><tr><th>状态</th><th>隧道名称</th><th>类型</th><th>客户端目标</th><th>远端映射</th><th>当前连接</th><th>今日入/出流量</th><th>最近上线时间</th></tr></thead>
           <tbody id="frp-trows"><tr><td colspan="8">加载中…</td></tr></tbody>
         </table>
       </div>
       <details class="rawbox" ontoggle="if(this.open)frpLoadStatus(true)">
-        <summary>查看运行日志（frps / frpc，点击展开刷新）</summary>
-        <div class="muted">frps 日志</div><pre class="logbox" id="frp-slog">-</pre>
-        <div class="muted" style="margin-top:8px">frpc 日志</div><pre class="logbox" id="frp-clog">-</pre>
+        <summary id="frp-ov-log-summary">查看运行日志（frps / frpc，点击展开刷新）</summary>
+        <div class="muted" id="frp-slog-label">frps 日志</div><pre class="logbox" id="frp-slog">-</pre>
+        <div class="muted" style="margin-top:8px" id="frp-clog-label">frpc 日志</div><pre class="logbox" id="frp-clog">-</pre>
       </details>
     </div>
   </div>
@@ -384,7 +384,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
         <div class="frow"><label>auth.token</label><input id="frp-c-token" placeholder="与服务端 token 一致"></div>
       </div>
       <div class="toolbar" style="margin-bottom:0">
-        <button class="small secondary" onclick="frpFillLocalFrps()">填入本机 frps 参数</button>
+        <button class="small secondary" id="frp-fill-local-btn" onclick="frpFillLocalFrps()">填入本机 frps 参数</button>
         <button class="small" onclick="frpSaveClientBase(false)">保存基础设置（不重启）</button>
         <button class="small secondary" onclick="frpSaveClientBase(true)">保存并重启 frpc</button>
       </div>
@@ -549,6 +549,116 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
       <details class="rawbox" ontoggle="if(this.open)wgLoadLog()">
         <summary>查看 WireGuard 运行日志（点击展开自动刷新）</summary>
         <pre class="logbox" id="wg-log">加载中…</pre>
+      </details>
+    </div>
+  </div>
+</main>
+<main id="view-wg-win" style="display:none">
+  <div id="wgw-banner" class="fbanner"></div>
+  <div class="fcard">
+    <div class="toolbar" style="margin-bottom:10px">
+      <span class="muted">隧道</span>
+      <select id="wgw-iface-sel" onchange="wgwLoad()" style="padding:5px 10px;border-radius:6px;border:1px solid var(--line);font-size:13px"></select>
+      <button type="button" class="small secondary" onclick="switchWgwSub('imp')">+ 导入隧道</button>
+      <span id="wgw-state-pill" class="pill">读取中</span>
+      <span id="wgw-boot-pill" class="pill">开机自启</span>
+      <span class="muted" id="wgw-up-addr"></span>
+    </div>
+    <div class="muted" id="wgw-meta" style="margin-bottom:8px">-</div>
+    <div class="toolbar" style="margin-bottom:0">
+      <button type="button" class="small secondary" onclick="wgwSvc('start')">启动</button>
+      <button type="button" class="small secondary" onclick="wgwSvc('stop')">停止</button>
+      <button type="button" class="small" onclick="wgwSvc('restart')">重启隧道</button>
+      <button type="button" class="small secondary" id="wgw-enable-btn" onclick="wgwToggleEnable()">切换开机自启</button>
+      <button type="button" class="small secondary" onclick="wgwSvc('install')">安装隧道服务</button>
+      <button type="button" class="small danger-btn" onclick="wgwSvc('uninstall')">卸载隧道服务</button>
+      <button type="button" class="small secondary" onclick="wgwLoad()">刷新状态</button>
+    </div>
+  </div>
+
+  <div class="subtabs">
+    <button type="button" id="wgw-sub-cfg" class="active" onclick="switchWgwSub('cfg')">客户端配置</button>
+    <button type="button" id="wgw-sub-imp" onclick="switchWgwSub('imp')">导入新隧道</button>
+    <button type="button" id="wgw-sub-st" onclick="switchWgwSub('st')">实时状态 / 日志</button>
+  </div>
+
+  <div id="wgw-sp-cfg">
+    <div class="fgrid">
+      <div class="fcard" style="margin-bottom:0">
+        <h3>接口 [Interface]</h3>
+        <div class="frow"><label>Address</label><input id="wgw-c-addr" placeholder="10.1.1.2/24"></div>
+        <div class="frow"><label>PrivateKey</label><input id="wgw-c-priv" placeholder="44 位 base64 私钥" autocomplete="off"></div>
+        <div class="toolbar" style="margin-top:-4px;margin-bottom:10px">
+          <button type="button" class="small secondary" onclick="wgwGenKey()">生成新密钥对</button>
+          <span class="muted" id="wgw-gen-tip"></span>
+        </div>
+        <div class="frow"><label>DNS</label><input id="wgw-c-dns" placeholder="223.5.5.5"></div>
+        <div class="frow"><label>MTU</label><input id="wgw-c-mtu" placeholder="留空自动（一般 1420）"></div>
+        <button type="button" class="small secondary" onclick="wgwSyncForm()">将表单写入下方原始配置</button>
+      </div>
+      <div class="fcard" style="margin-bottom:0">
+        <h3 id="wgw-p-title">添加对端 [Peer]</h3>
+        <input type="hidden" id="wgw-p-oldpub">
+        <div class="frow"><label>备注名</label><input id="wgw-p-name" placeholder="如 anylink 服务端"></div>
+        <div class="frow"><label>PublicKey</label><input id="wgw-p-pub" placeholder="服务端公钥"></div>
+        <div class="frow"><label>PresharedKey</label><input id="wgw-p-psk" placeholder="可选"></div>
+        <div class="frow"><label>AllowedIPs</label><input id="wgw-p-ips" placeholder="10.1.1.0/24, 192.168.1.0/24 或 0.0.0.0/0"></div>
+        <div class="frow"><label>Endpoint</label><input id="wgw-p-ep" placeholder="域名或 IP:51820"></div>
+        <div class="frow"><label>PersistentKeepalive</label><input id="wgw-p-ka" type="number" min="0" max="65535" placeholder="25"></div>
+        <div class="toolbar" style="margin-top:8px;margin-bottom:0">
+          <button type="button" onclick="wgwSavePeer()">保存对端到配置</button>
+          <button type="button" class="secondary" onclick="wgwResetPeer()">清空表单</button>
+        </div>
+      </div>
+    </div>
+    <div class="fcard" style="margin-top:14px">
+      <h3>现有对端 <span class="muted" id="wgw-p-count"></span></h3>
+      <div class="table-wrap">
+        <table class="ftable">
+          <thead><tr><th>名称</th><th>PublicKey</th><th>AllowedIPs</th><th>Endpoint</th><th>Keepalive</th><th>操作</th></tr></thead>
+          <tbody id="wgw-prows"><tr><td colspan="6">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="fcard">
+      <h3>原始 .conf 配置</h3>
+      <textarea class="code" id="wgw-raw" style="min-height:220px"></textarea>
+      <div class="toolbar" style="margin-top:8px;margin-bottom:0">
+        <button type="button" onclick="wgwSave(false)">保存并应用（重启运行中的隧道）</button>
+        <button type="button" class="secondary" onclick="wgwSave(true)">仅语法预检</button>
+        <button type="button" class="secondary" onclick="wgwRenderFromRaw()">从原始文本刷新表单</button>
+        <button type="button" class="secondary" onclick="wgwLoad()">重新加载</button>
+        <span class="muted">保存前自动备份；若加密隧道（.conf.dpapi）请先粘贴明文配置。</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="wgw-sp-imp" style="display:none">
+    <div class="fcard">
+      <h3>导入 WireGuard 客户端配置</h3>
+      <div class="frow"><label>隧道名称</label><input id="wgw-imp-name" placeholder="如 wanos，留空自动从 Address 推导"></div>
+      <div class="frow"><label>.conf 配置内容</label><textarea class="code" id="wgw-imp-raw" style="min-height:260px" placeholder="粘贴 [Interface] / [Peer] 配置文本"></textarea></div>
+      <div class="toolbar" style="margin-bottom:0">
+        <button type="button" onclick="wgwImport()">导入并安装隧道服务</button>
+        <button type="button" class="secondary" onclick="sv('wgw-imp-name','');sv('wgw-imp-raw','')">清空</button>
+        <span class="muted">安装隧道服务需要管理员权限；WireGuard 会将明文配置加密保存为 .conf.dpapi。</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="wgw-sp-st" style="display:none">
+    <div class="fcard">
+      <h3>实时连接状态（wg.exe show）</h3>
+      <div class="muted" id="wgw-live-meta" style="margin-bottom:10px">-</div>
+      <div class="table-wrap">
+        <table class="ftable">
+          <thead><tr><th>PublicKey</th><th>Endpoint</th><th>AllowedIPs</th><th>Keepalive</th><th>接收</th><th>发送</th><th>状态</th></tr></thead>
+          <tbody id="wgw-live-rows"><tr><td colspan="7">加载中…</td></tr></tbody>
+        </table>
+      </div>
+      <details class="rawbox" ontoggle="if(this.open)wgwLoadLog()">
+        <summary>查看 WireGuard 运行日志（点击展开刷新）</summary>
+        <pre class="logbox" id="wgw-log">加载中…</pre>
       </details>
     </div>
   </div>
@@ -772,17 +882,29 @@ refresh();
 setInterval(()=>{if(document.getElementById('auto').checked)refresh()},10000);
 </script>
 <script>
-const IS_WIN=/Windows/i.test((navigator.userAgent||'')+' '+(navigator.platform||''));
-const WIN_UNSUPPORTED='Windows 版仅提供系统状态、设备监控与文件浏览；FRP / WireGuard 系统服务配置请使用 Linux 版。';
+const IS_WIN='__PLATFORM__'==='windows';
 let frpData=null, frpStatus=null, curTab='sys';
 function gv(id){return document.getElementById(id).value}
 function sv(id,v){document.getElementById(id).value=(v===undefined||v===null?'':v)}
+function hide(id){const e=document.getElementById(id);if(e)e.style.display='none'}
+if(IS_WIN){
+  document.getElementById('tab-btn-frp').textContent='FRP 客户端';
+  document.getElementById('tab-btn-wg').textContent='WireGuard 客户端';
+  hide('frp-s-card');hide('sub-btn-srv');hide('sp-srv');hide('frp-fill-local-btn');
+  hide('frp-ov-dash-title');hide('frp-sinfo');hide('frp-ov-dash-table');
+  hide('frp-slog-label');hide('frp-slog');hide('frp-clog-label');
+  document.getElementById('sub-btn-ov').textContent='frpc 运行日志';
+  document.getElementById('frp-ov-log-summary').textContent='查看 frpc 运行日志（点击展开刷新）';
+  document.getElementById('frp-c-state').parentElement.childNodes[0].nodeValue='本机 frpc 客户端（服务） ';
+  switchFrpSub('cli');
+}
 function switchTab(t){
   curTab=t;
   document.getElementById('view-sys').style.display=t==='sys'?'':'none';
   document.getElementById('view-devices').style.display=t==='dev'?'':'none';
   document.getElementById('view-frp').style.display=t==='frp'?'':'none';
-  document.getElementById('view-wg').style.display=t==='wg'?'':'none';
+  document.getElementById('view-wg').style.display=(t==='wg'&&!IS_WIN)?'':'none';
+  document.getElementById('view-wg-win').style.display=(t==='wg'&&IS_WIN)?'':'none';
   document.getElementById('view-fs').style.display=t==='fs'?'':'none';
   document.getElementById('tab-btn-sys').className='tab'+(t==='sys'?' active':'');
   document.getElementById('tab-btn-dev').className='tab'+(t==='dev'?' active':'');
@@ -791,7 +913,7 @@ function switchTab(t){
   document.getElementById('tab-btn-fs').className='tab'+(t==='fs'?' active':'');
   if(t==='sys'){sysLoad(false)}
   if(t==='frp'){frpReloadOverview();frpLoadStatus(true)}
-  if(t==='wg'){wgLoad(true)}
+  if(t==='wg'){if(IS_WIN)wgwLoad();else wgLoad(true)}
   if(t==='fs'){fsInit()}
 }
 function switchFrpSub(s){
@@ -802,7 +924,6 @@ function switchFrpSub(s){
 }
 function frpBanner(msg,kind){
   const b=document.getElementById('frp-banner');
-  if(IS_WIN){b.className='fbanner';b.style.display='block';b.textContent=WIN_UNSUPPORTED;return}
   b.className='fbanner '+(kind||'');
   b.style.display=msg?'block':'none';
   b.textContent=msg||'';
@@ -851,14 +972,14 @@ async function frpReloadOverview(){
     const j=await frpApi('/api/frp/overview');
     if(!j.ok){frpBanner(j.error||'加载失败','err');return}
     frpData=j;
-    const s=j.frps,c=j.frpc;
+    const s=j.frps||{},c=j.frpc||{};
     sv('frp-s-bport',s.bindPort);sv('frp-s-token',s.token);sv('frp-s-waddr',s.webAddr);sv('frp-s-wport',s.webPort);
     sv('frp-s-wuser',s.webUser);sv('frp-s-wpass',s.webPassword);sv('frp-s-aports',s.allowPorts);
     sv('frp-s-lvl',s.logLevel||'info');sv('frp-s-lto',s.logTo);sv('frp-s-raw',s.raw);
     sv('frp-c-saddr',c.serverAddr);sv('frp-c-sport',c.serverPort);sv('frp-c-token',c.token);sv('frp-c-raw',c.raw);
     document.getElementById('frp-s-meta').textContent=`版本 ${s.version||'?'} · 监听 ${s.bindPort} · 开机自启 ${s.enabled?'已开启':'未开启'} · 配置 ${s.configPath}`;
-    const cnote=!c.installed?' · 未找到 frpc 二进制！':(!c.serviceExists?' · 缺少 frpc.service！':'');
-    document.getElementById('frp-c-meta').textContent=`版本 ${c.version||'-'} · 连接 ${c.serverAddr||'-'}:${c.serverPort} · 开机自启 ${c.enabled?'已开启':'未开启'}${cnote}`;
+    const cnote=!c.installed?' · 未找到 frpc.exe！':(!c.serviceExists?' · 未注册 Windows 服务（仍可编辑配置）':'');
+    document.getElementById('frp-c-meta').textContent=`版本 ${c.version||'-'} · 连接 ${c.serverAddr||'-'}:${c.serverPort} · 开机自启 ${c.enabled?'已开启':'未开启'} · 服务 ${c.serviceName||'-'} · 配置 ${c.configPath||'-'}${cnote}`;
     document.getElementById('frp-c-enable-btn').textContent=c.enabled?'关闭开机自启':'开启开机自启';
     document.getElementById('frp-s-state').className='pill '+(s.active?'ok':'');
     document.getElementById('frp-s-state').textContent=s.active?'运行中':'已停止';
@@ -1000,11 +1121,216 @@ function quickFrp(ip){
 }
 setInterval(()=>{if(curTab==='frp'){frpLoadStatus(false);fillLanPick()}},10000);
 
+// ---------------- WireGuard Client Tab (Windows) ----------------
+let wgwData=null, wgwPeers=[], wgwIface='';
+function wgwBanner(msg,kind){
+  const b=document.getElementById('wgw-banner');
+  b.className='fbanner '+(kind||'');
+  b.style.display=msg?'block':'none';
+  b.textContent=msg||'';
+  if(msg)toast(String(msg).split('\n')[0].slice(0,60));
+}
+function switchWgwSub(s){
+  for(const k of ['cfg','imp','st']){
+    document.getElementById('wgw-sp-'+k).style.display=k===s?'':'none';
+    document.getElementById('wgw-sub-'+k).className=k===s?'active':'';
+  }
+  if(s==='st')wgwLoadLog();
+}
+function wgwApi(url,method,payload){
+  const opt={method:method||'GET',headers:{'Content-Type':'application/json'}};
+  if(payload!==undefined)opt.body=JSON.stringify(payload);
+  return fetch(url,opt).then(r=>r.json());
+}
+function wgwParseConf(raw){
+  const out={iface:{address:'',privateKey:'',dns:'',mtu:''},peers:[]};
+  let section='';
+  for(const line of (raw||'').split(/\r?\n/)){
+    const t=line.trim();
+    if(!t)continue;
+    if(t.startsWith('[')&&t.endsWith(']')){
+      section=t.slice(1,-1).trim().toLowerCase();
+      if(section==='peer')out.peers.push({name:'',publicKey:'',presharedKey:'',allowedIPs:'',endpoint:'',keepalive:''});
+      continue;
+    }
+    if(section==='peer'&&t.startsWith('# Name:')){
+      if(out.peers.length)out.peers[out.peers.length-1].name=t.slice(8).trim();
+      continue;
+    }
+    if(t.startsWith('#')||t.startsWith(';'))continue;
+    const eq=t.indexOf('=');
+    if(eq<0)continue;
+    const k=t.slice(0,eq).trim().toLowerCase(),v=t.slice(eq+1).trim().replace(/\s*[#;].*$/,'').trim();
+    if(section==='interface'){
+      if(k==='address')out.iface.address=v;
+      else if(k==='privatekey')out.iface.privateKey=v;
+      else if(k==='dns')out.iface.dns=v;
+      else if(k==='mtu')out.iface.mtu=v;
+    }else if(section==='peer'&&out.peers.length){
+      const p=out.peers[out.peers.length-1];
+      if(k==='publickey')p.publicKey=v;
+      else if(k==='presharedkey')p.presharedKey=v;
+      else if(k==='allowedips')p.allowedIPs=v;
+      else if(k==='endpoint')p.endpoint=v;
+      else if(k==='persistentkeepalive')p.keepalive=v;
+    }
+  }
+  return out;
+}
+function wgwBuildConf(obj){
+  const c=obj.iface,p=obj.peers||[];
+  let s='[Interface]\n';
+  if(c.address)s+='Address = '+c.address+'\n';
+  if(c.privateKey)s+='PrivateKey = '+c.privateKey+'\n';
+  if(c.dns)s+='DNS = '+c.dns+'\n';
+  if(c.mtu)s+='MTU = '+c.mtu+'\n';
+  for(const x of p){
+    if(!x.publicKey)continue;
+    s+='\n[Peer]\n';
+    if(x.name)s+='# Name: '+x.name.replace(/\n/g,' ')+'\n';
+    s+='PublicKey = '+x.publicKey+'\n';
+    if(x.presharedKey)s+='PresharedKey = '+x.presharedKey+'\n';
+    if(x.allowedIPs)s+='AllowedIPs = '+x.allowedIPs+'\n';
+    if(x.endpoint)s+='Endpoint = '+x.endpoint+'\n';
+    if(x.keepalive)s+='PersistentKeepalive = '+x.keepalive+'\n';
+  }
+  return s;
+}
+function wgwSyncForm(){
+  const obj={
+    iface:{address:gv('wgw-c-addr').trim(),privateKey:gv('wgw-c-priv').trim(),dns:gv('wgw-c-dns').trim(),mtu:gv('wgw-c-mtu').trim()},
+    peers:wgwPeers
+  };
+  sv('wgw-raw',wgwBuildConf(obj));
+  wgwRenderPeers();
+  toast('已将表单内容写入原始配置');
+}
+function wgwRenderFromRaw(){
+  const obj=wgwParseConf(gv('wgw-raw'));
+  sv('wgw-c-addr',obj.iface.address);sv('wgw-c-priv',obj.iface.privateKey);
+  sv('wgw-c-dns',obj.iface.dns);sv('wgw-c-mtu',obj.iface.mtu);
+  wgwPeers=obj.peers;
+  wgwRenderPeers();
+}
+function wgwRenderPeers(){
+  document.getElementById('wgw-p-count').textContent=`（共 ${wgwPeers.length} 个）`;
+  let h='';
+  wgwPeers.forEach((p,i)=>{
+    h+=`<tr><td>${esc(p.name||'-')}</td><td style="font-family:monospace;font-size:11px">${esc(p.publicKey)}</td><td>${esc(p.allowedIPs||'-')}</td><td>${esc(p.endpoint||'-')}</td><td>${esc(p.keepalive||'-')}</td><td><button type="button" class="small secondary" onclick="wgwEditPeer(${i})">编辑</button> <button type="button" class="small danger-btn" onclick="wgwDelPeer(${i})">删除</button></td></tr>`;
+  });
+  document.getElementById('wgw-prows').innerHTML=h||'<tr><td colspan="6" class="muted">暂无 [Peer]，请添加服务端节点</td></tr>';
+}
+function wgwResetPeer(){
+  sv('wgw-p-oldpub','');sv('wgw-p-name','');sv('wgw-p-pub','');sv('wgw-p-psk','');
+  sv('wgw-p-ips','');sv('wgw-p-ep','');sv('wgw-p-ka','25');
+  document.getElementById('wgw-p-title').textContent='添加对端 [Peer]';
+}
+function wgwEditPeer(i){
+  const p=wgwPeers[i];if(!p)return;
+  sv('wgw-p-oldpub',p.publicKey);sv('wgw-p-name',p.name);sv('wgw-p-pub',p.publicKey);
+  sv('wgw-p-psk',p.presharedKey);sv('wgw-p-ips',p.allowedIPs);sv('wgw-p-ep',p.endpoint);sv('wgw-p-ka',p.keepalive);
+  document.getElementById('wgw-p-title').textContent='编辑对端 [Peer]';
+}
+function wgwDelPeer(i){
+  wgwPeers.splice(i,1);
+  wgwSyncForm();wgwResetPeer();
+}
+function wgwSavePeer(){
+  const p={name:gv('wgw-p-name').trim(),publicKey:gv('wgw-p-pub').trim(),presharedKey:gv('wgw-p-psk').trim(),
+    allowedIPs:gv('wgw-p-ips').trim(),endpoint:gv('wgw-p-ep').trim(),keepalive:gv('wgw-p-ka').trim()};
+  if(!p.publicKey){toast('请填写 PublicKey');return}
+  const old=gv('wgw-p-oldpub');
+  const idx=wgwPeers.findIndex(x=>x.publicKey===old||x.publicKey===p.publicKey);
+  if(idx>=0)wgwPeers[idx]=p;else wgwPeers.push(p);
+  wgwSyncForm();wgwResetPeer();
+}
+async function wgwGenKey(){
+  try{
+    const j=await wgwApi('/api/wg/genkey','POST',{psk:true});
+    if(!j.ok){wgwBanner(j.error||'生成密钥失败','err');return}
+    sv('wgw-c-priv',j.privateKey);
+    document.getElementById('wgw-gen-tip').textContent='公钥：'+j.publicKey+(j.psk?' · 已生成 PSK':'');
+    wgwBanner('已生成新的本机私钥；请点击「将表单写入下方原始配置」并保存。','ok');
+  }catch(e){wgwBanner('生成密钥失败: '+e,'err')}
+}
+async function wgwLoad(){
+  const sel=document.getElementById('wgw-iface-sel');
+  const keep=wgwIface||sel.value;
+  try{
+    const j=await wgwApi('/api/wg/overview'+(keep?'?iface='+encodeURIComponent(keep):''));
+    if(!j.ok){wgwBanner(j.error||'读取失败','err');return}
+    wgwData=j;wgwIface=j.iface;
+    let opts='';
+    for(const c of (j.confs||[]))opts+=`<option value="${esc(c)}">${esc(c)}</option>`;
+    sel.innerHTML=opts||'<option value="">无隧道</option>';
+    sel.value=j.iface;
+    const st=document.getElementById('wgw-state-pill');
+    st.className='pill '+(j.active?'ok':'');st.textContent=j.active?'运行中':'已停止';
+    const bp=document.getElementById('wgw-boot-pill');
+    bp.className='pill '+(j.enabled?'ok':'');bp.textContent=j.enabled?'开机自启':'手动启动';
+    document.getElementById('wgw-up-addr').textContent=j.address||'';
+    document.getElementById('wgw-meta').textContent=`服务 ${j.serviceName||'-'} · 配置 ${j.configPath||'-'} · 公钥 ${j.publicKey||'-'} · 监听端口 ${j.listenPort||'-'}`;
+    document.getElementById('wgw-enable-btn').textContent=j.enabled?'关闭开机自启':'开启开机自启';
+    sv('wgw-raw',j.raw||'');
+    wgwRenderFromRaw();
+    wgwRenderLive();
+    if(j.note)wgwBanner(j.note,'');
+    else wgwBanner('','');
+  }catch(e){wgwBanner('读取 WireGuard 配置失败: '+e,'err')}
+}
+function wgwRenderLive(){
+  const j=wgwData;if(!j)return;
+  document.getElementById('wgw-live-meta').textContent=`隧道 ${j.iface||'-'} · 服务 ${j.active?'运行中':'已停止'} · 公钥 ${j.publicKey||'-'} · 监听端口 ${j.listenPort||'-'}`;
+  let h='';
+  for(const p of (j.peers||[])){
+    h+=`<tr><td style="font-family:monospace;font-size:11px">${esc(p.publicKey)}</td><td>${esc(p.endpoint||'-')}</td><td>${esc(p.allowedIPs||'-')}</td><td>${esc(p.keepalive||'-')}</td><td>${esc(p.rx||'-')}</td><td>${esc(p.tx||'-')}</td><td><span class="pill ${p.live?'ok':''}">${p.live?'已连接':'未连接'}</span></td></tr>`;
+  }
+  document.getElementById('wgw-live-rows').innerHTML=h||'<tr><td colspan="7" class="muted">当前隧道无对端</td></tr>';
+}
+async function wgwSave(dryRun){
+  if(!dryRun&&!confirm('保存配置并应用到隧道 '+wgwIface+'？运行中的隧道会短暂重启。'))return;
+  try{
+    const j=await wgwApi('/api/wg/client/save','POST',{iface:wgwIface,mode:'raw',raw:gv('wgw-raw'),dryRun});
+    wgwBanner(j.ok?(j.message||'已保存'):(j.error||'保存失败'),j.ok?'ok':'err');
+    if(!dryRun)await wgwLoad();
+  }catch(e){wgwBanner('保存失败: '+e,'err')}
+}
+async function wgwImport(){
+  const name=gv('wgw-imp-name').trim(),raw=gv('wgw-imp-raw').trim();
+  if(!raw){toast('请粘贴 .conf 配置内容');return}
+  if(!confirm('导入并安装在 Windows WireGuard 中？安装隧道服务需要管理员权限。'))return;
+  try{
+    const j=await wgwApi('/api/wg/client/import','POST',{name,raw});
+    wgwBanner(j.ok?(j.message||'已导入'):(j.error||'导入失败'),j.ok?'ok':'err');
+    if(j.ok){sv('wgw-imp-name','');sv('wgw-imp-raw','');const obj=wgwParseConf(raw);wgwIface=name||obj.iface.address.split('/')[0].replace(/\./g,'-');await wgwLoad()}
+  }catch(e){wgwBanner('导入失败: '+e,'err')}
+}
+async function wgwSvc(action){
+  if(!wgwIface){toast('请先选择隧道');return}
+  if(action==='uninstall'&&!confirm('确定卸载隧道服务 '+wgwIface+' 吗？配置文件不会被删除。'))return;
+  if(action==='stop'&&!confirm('确定停止隧道 '+wgwIface+' 吗？'))return;
+  try{
+    const j=await wgwApi('/api/wg/service','POST',{iface:wgwIface,action});
+    wgwBanner(j.ok?(j.message||'操作完成'):(j.error||'操作失败'),j.ok?'ok':'err');
+    await wgwLoad();
+  }catch(e){wgwBanner('服务操作失败: '+e,'err')}
+}
+async function wgwToggleEnable(){
+  if(!wgwData)return;
+  await wgwSvc(wgwData.enabled?'disable':'enable');
+}
+async function wgwLoadLog(){
+  try{
+    const j=await wgwApi('/api/wg/log');
+    document.getElementById('wgw-log').textContent=j.ok?(j.log||'-'):(j.error||'-');
+  }catch(e){document.getElementById('wgw-log').textContent='加载失败: '+e}
+}
+setInterval(()=>{if(curTab==='wg'&&IS_WIN){wgwLoad();wgwRenderLive()}},10000);
+
 // ---------------- WireGuard Tab ----------------
 let wgData=null, wgIface='wg0', wgFocusInput=false;
 function wgBanner(msg,kind){
   const b=document.getElementById('wg-banner');
-  if(IS_WIN){b.className='fbanner';b.style.display='block';b.textContent=WIN_UNSUPPORTED;return}
   b.className='fbanner '+(kind||'');
   b.style.display=msg?'block':'none';
   b.textContent=msg||'';

@@ -11,11 +11,20 @@ use crate::common::*;
 use crate::config::*;
 #[cfg(unix)]
 use crate::frp::handle_frp_api;
+#[cfg(windows)]
+use crate::frp_win::handle_frp_api_win;
 use crate::fs_browser::handle_fs_api;
 use crate::sysmon::handle_sys_api;
 use crate::web_ui::INDEX_HTML;
 #[cfg(unix)]
 use crate::wireguard::handle_wg_api;
+#[cfg(windows)]
+use crate::wireguard_win::handle_wg_api_win;
+
+#[cfg(unix)]
+fn platform_name() -> &'static str { "linux" }
+#[cfg(windows)]
+fn platform_name() -> &'static str { "windows" }
 
 const MAX_BODY_BYTES: u64 = 1024 * 1024;
 const READ_TIMEOUT_SECS: u64 = 15;
@@ -159,9 +168,10 @@ pub(crate) fn handle_client(
             handle_wg_api(&mut stream, method, path, &req.query, &req.body);
         }
         #[cfg(windows)]
-        {
-            let msg = j_err("Windows 版不支持 FRP / WireGuard 系统服务配置，请使用 Linux 版");
-            http_response(&mut stream, "200 OK", "application/json; charset=utf-8", msg.as_bytes());
+        if path.starts_with("/api/frp/") {
+            handle_frp_api_win(&mut stream, method, path, &req.body);
+        } else {
+            handle_wg_api_win(&mut stream, method, path, &req.query, &req.body);
         }
     } else if path.starts_with("/api/sys/") {
         handle_sys_api(&mut stream, method, path, &req.query);
@@ -170,7 +180,9 @@ pub(crate) fn handle_client(
     } else {
         match (method, path) {
             ("GET", "/") => {
-                let html = INDEX_HTML.replace("__PAGE_TITLE__", &html_esc(&cfg.title));
+                let html = INDEX_HTML
+                    .replace("__PAGE_TITLE__", &html_esc(&cfg.title))
+                    .replace("__PLATFORM__", platform_name());
                 http_response(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
             }
             ("GET", "/api/health") => {

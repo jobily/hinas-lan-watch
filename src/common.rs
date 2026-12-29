@@ -228,7 +228,6 @@ pub(crate) fn api_json(stream: &mut TcpStream, status: &str, body: &str) {
     http_response(stream, status, "application/json; charset=utf-8", body.as_bytes());
 }
 
-#[cfg(unix)]
 pub(crate) fn j_ok(msg: &str) -> String {
     format!("{{\"ok\":true,\"message\":\"{}\"}}", json_esc(msg))
 }
@@ -306,7 +305,6 @@ pub(crate) fn find_bin(cands: &[&str]) -> Option<String> {
 }
 
 
-#[cfg(unix)]
 pub(crate) fn json_num(v: &JVal, key: &str) -> Option<i64> {
     match v.get(key) {
         Some(JVal::Num(n)) => Some(*n as i64),
@@ -315,7 +313,6 @@ pub(crate) fn json_num(v: &JVal, key: &str) -> Option<i64> {
     }
 }
 
-#[cfg(unix)]
 pub(crate) fn json_str(v: &JVal, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
 }
