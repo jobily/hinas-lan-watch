@@ -28,6 +28,8 @@ impl Session {
 pub(crate) struct Device {
     pub(crate) mac: String,
     pub(crate) name: String,
+    pub(crate) hostname: String,
+    pub(crate) device_type: String,
     pub(crate) ip: String,
     pub(crate) online: bool,
     pub(crate) is_self: bool,
@@ -42,15 +44,17 @@ pub(crate) struct Device {
 impl Device {
     pub(crate) fn new(mac: String, ip: String, now: i64, is_self: bool) -> Self {
         Self {
-            mac, name: String::new(), ip, online: false, is_self,
+            mac, name: String::new(), hostname: String::new(), device_type: String::new(),
+            ip, online: false, is_self,
             first_seen: now, last_seen: now, current_start: 0, last_offline: 0, miss_count: 0, history: Vec::new(),
         }
     }
     pub(crate) fn to_json(&self) -> String {
         let hist: Vec<String> = self.history.iter().map(|s| s.to_json()).collect();
         format!(
-            "{{\"mac\":\"{}\",\"name\":\"{}\",\"vendor\":\"{}\",\"mac_kind\":\"{}\",\"ip\":\"{}\",\"online\":{},\"is_self\":{},\"first_seen\":{},\"last_seen\":{},\"current_start\":{},\"last_offline\":{},\"miss_count\":{},\"history\":[{}]}}",
-            json_esc(&self.mac), json_esc(&self.name), json_esc(&vendor_for_mac(&self.mac)), mac_kind(&self.mac).as_str(), json_esc(&self.ip),
+            "{{\"mac\":\"{}\",\"name\":\"{}\",\"hostname\":\"{}\",\"device_type\":\"{}\",\"vendor\":\"{}\",\"mac_kind\":\"{}\",\"ip\":\"{}\",\"online\":{},\"is_self\":{},\"first_seen\":{},\"last_seen\":{},\"current_start\":{},\"last_offline\":{},\"miss_count\":{},\"history\":[{}]}}",
+            json_esc(&self.mac), json_esc(&self.name), json_esc(&self.hostname), json_esc(&self.device_type),
+            json_esc(&vendor_for_mac(&self.mac)), mac_kind(&self.mac).as_str(), json_esc(&self.ip),
             self.online, self.is_self, self.first_seen, self.last_seen, self.current_start, self.last_offline,
             self.miss_count, hist.join(",")
         )
@@ -62,6 +66,8 @@ impl Device {
         let mut dev = Self {
             mac,
             name: v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            hostname: v.get("hostname").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            device_type: v.get("device_type").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             ip: v.get("ip").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             online: v.get("online").and_then(|x| x.as_bool()).unwrap_or(false),
             is_self: v.get("is_self").and_then(|x| x.as_bool()).unwrap_or(false),

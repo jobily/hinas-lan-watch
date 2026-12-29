@@ -33,6 +33,8 @@ tr.offline td{color:#6b7280;background:#fafbfc}
 .tag.self{background:#dcfce7;color:#166534}
 .tag.rand{background:#fef3c7;color:#92400e}
 .tag.virt{background:#e0f2fe;color:#075985}
+.tag.host{background:#f3e8ff;color:#7e22ce}
+.tag.dtype{background:#dbeafe;color:#1d4ed8}
 .name-cell{display:flex;align-items:center;gap:6px}
 .name-cell input{width:170px;padding:5px 8px;border:1px solid transparent;border-radius:5px;font-size:13px;background:transparent}
 .name-cell input:hover,.name-cell input:focus{border-color:var(--blue);background:#fff;outline:none}
@@ -823,6 +825,7 @@ async function refresh(){
     if(!editing) render();
   }catch(e){console.error(e)}
 }
+const DTYPE_LABEL={phone:'手机',computer:'电脑',printer:'打印机',tv:'电视',media_player:'媒体播放器',router:'路由器',server:'服务器/NAS',iot:'物联网',console:'游戏机'};
 function render(){
   if(!DATA)return;
   const f=document.getElementById('filter').value, q=document.getElementById('q').value.trim().toLowerCase();
@@ -835,15 +838,17 @@ function render(){
   for(const d of devs){
     if(f==='online'&&!d.online)continue;
     if(f==='offline'&&d.online)continue;
-    if(q&&!(d.name||'').toLowerCase().includes(q)&&!d.ip.includes(q)&&!d.mac.includes(q)&&!(d.vendor||'').toLowerCase().includes(q))continue;
+    if(q&&!(d.name||'').toLowerCase().includes(q)&&!(d.hostname||'').toLowerCase().includes(q)&&!d.ip.includes(q)&&!d.mac.includes(q)&&!(d.vendor||'').toLowerCase().includes(q))continue;
     const isOpen=d.online;
     const tLabel=isOpen?`<span class="muted">本次已在线</span> ${dur(now-d.current_start)}`:(d.last_offline?`<span class="muted">已离线</span> ${dur(now-d.last_offline)}`:'-');
     const label=d.name?esc(d.name):`<span class="muted">${esc(d.vendor)}</span>`;
     html+=`<tr class="${isOpen?'':'offline'}">
       <td><span class="dot ${isOpen?'on':'off'}"></span>${isOpen?'在线':'离线'}</td>
       <td><div class="name-cell">
-        <input id="in-${esc(d.mac)}" value="${esc(d.name)}" placeholder="${esc(d.vendor)}" data-mac="${esc(d.mac)}" onfocus="editing=true;editingMac='${esc(d.mac)}'" onblur="setTimeout(()=>{editing=false},150)" onkeydown="if(event.key==='Enter')saveName('${esc(d.mac)}')">
+        <input id="in-${esc(d.mac)}" value="${esc(d.name)}" placeholder="${esc(d.hostname||d.vendor)}" data-mac="${esc(d.mac)}" onfocus="editing=true;editingMac='${esc(d.mac)}'" onblur="setTimeout(()=>{editing=false},150)" onkeydown="if(event.key==='Enter')saveName('${esc(d.mac)}')">
         <button class="small secondary" onclick="saveName('${esc(d.mac)}')">保存</button>
+        ${d.hostname?`<span class="tag host" title="NetBIOS/mDNS 自动发现的主机名">${esc(d.hostname)}</span>`:''}
+        ${d.device_type?`<span class="tag dtype" title="按主机名 / 服务端口 / 厂商推断的设备类型">${esc(DTYPE_LABEL[d.device_type]||d.device_type)}</span>`:''}
         ${d.is_self?'<span class="tag self">本机</span>':''}
       </div></td>
       <td>${esc(d.ip)}</td>
@@ -963,7 +968,7 @@ function fillLanPick(){
   if(DATA&&DATA.devices){
     const list=DATA.devices.filter(d=>d.online).sort((a,b)=>a.ip.localeCompare(b.ip));
     for(const d of list){
-      opts+=`<option value="${esc(d.ip)}">${esc(d.name||d.vendor)} (${esc(d.ip)})</option>`;
+      opts+=`<option value="${esc(d.ip)}">${esc(d.name||d.hostname||d.vendor)} (${esc(d.ip)})</option>`;
     }
   }
   sel.innerHTML=opts;

@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 use crate::common::*;
 use crate::config::*;
-use crate::oui::is_unicast_mac;
+use crate::name_discovery::{classify_device, discover_mdns, probe_hosts};
+use crate::oui::{is_unicast_mac, vendor_for_mac};
 
 pub(crate) const MAX_HISTORY: usize = 200;
 pub(crate) const OFFLINE_AFTER_MISSES: u32 = 4;
@@ -214,6 +215,29 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str, subnet_manual
     let (self_ip, self_mac) = local_net_info(&subnet);
     if let Some(sip) = &self_ip { online_ips.insert(sip.clone()); }
 
+    // Hostname & service discovery: NetBIOS NBSTAT + feature ports per online
+    // host, and one multicast mDNS query, run concurrently.
+    let probe_ips: Vec<String> = online_ips.iter().cloned().collect();
+    let probe_handle = thread::spawn(move || probe_hosts(&probe_ips));
+    let mdns_handle = thread::spawn(discover_mdns);
+    let probed = probe_handle.join().unwrap_or_default();
+    let mdns = mdns_handle.join().unwrap_or_default();
+
+    let prefix = format!("{}.", subnet);
+    for ip in mdns.keys() {
+        if ip.starts_with(&prefix) { online_ips.insert(ip.clone()); }
+    }
+    // ip -> (hostname, mdns_service_type, open feature ports)
+    let mut host_info: HashMap<String, (String, String, Vec<u16>)> = HashMap::new();
+    for (ip, (name, ports)) in probed {
+        host_info.insert(ip, (name, String::new(), ports));
+    }
+    for (ip, (name, svc_type)) in mdns {
+        let entry = host_info.entry(ip).or_insert_with(|| (String::new(), String::new(), Vec::new()));
+        if entry.0.is_empty() { entry.0 = name; }
+        if !svc_type.is_empty() { entry.1 = svc_type; }
+    }
+
     let mut found: HashMap<String, String> = HashMap::new();
     for ip in &online_ips {
         let mac = if self_ip.as_deref() == Some(ip.as_str()) {
@@ -234,6 +258,17 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str, subnet_manual
             let is_self = self_mac.as_deref() == Some(mac.as_str())
                 || self_ip.as_deref() == Some(ip.as_str());
             let entry = g.devices.entry(mac.clone()).or_insert_with(|| Device::new(mac.clone(), ip.clone(), now, is_self));
+            let vendor = vendor_for_mac(mac);
+            let info = host_info.get(ip);
+            let hostname = info.map(|x| x.0.clone()).unwrap_or_default();
+            let svc_type = info.map(|x| x.1.as_str()).unwrap_or("");
+            let ports = info.map(|x| x.2.as_slice()).unwrap_or(&[]);
+            entry.hostname = hostname.clone();
+            entry.device_type = if !svc_type.is_empty() {
+                svc_type.to_string()
+            } else {
+                classify_device(&vendor, &hostname, ports)
+            };
             entry.is_self = is_self;
             entry.ip = ip.clone();
             entry.last_seen = now;

@@ -4,6 +4,8 @@
 //! - `common`     : JSON/URL/HTML codecs, command runner and shared helpers
 //! - `config`     : CLI configuration, device model and state persistence
 //! - `scanner`    : ARP / ICMP / TCP LAN discovery
+//! - `net_detect` / `oui` / `oui_data` / `name_discovery` : adapter detection,
+//!   IEEE vendor registry, NetBIOS/mDNS names and device classification
 //! - `http`       : HTTP request parsing and top-level router
 //! - `frp`        : FRP server/client configuration
 //! - `wireguard`  : WireGuard server and peer management
@@ -15,6 +17,7 @@ mod common;
 mod config;
 mod fs_browser;
 mod http;
+mod name_discovery;
 mod net_detect;
 mod oui;
 mod oui_data;
