@@ -163,11 +163,13 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     <span id="b-total" class="badge">共 -</span>
     <span id="b-scan" class="badge">扫描状态</span>
     <span id="b-last" class="badge">最后扫描 -</span>
+    <span id="b-alert" class="badge" style="cursor:pointer" title="查看变化事件与提醒" onclick="switchTab('alerts')">事件 0</span>
   </div>
 </header>
 <nav class="tabs">
   <button type="button" class="tab active" id="tab-btn-sys" onclick="switchTab('sys')">系统状态</button>
   <button type="button" class="tab" id="tab-btn-dev" onclick="switchTab('dev')">设备监控</button>
+  <button type="button" class="tab" id="tab-btn-alert" onclick="switchTab('alerts')">事件提醒</button>
   <button type="button" class="tab" id="tab-btn-frp" onclick="switchTab('frp')">FRP 配置</button>
   <button type="button" class="tab" id="tab-btn-wg" onclick="switchTab('wg')">WireGuard</button>
   <button type="button" class="tab" id="tab-btn-fs" onclick="switchTab('fs')">文件浏览</button>
@@ -289,6 +291,66 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
       </tr></thead>
       <tbody id="rows"><tr><td colspan="9" style="text-align:center;padding:30px">加载中…</td></tr></tbody>
     </table>
+  </div>
+</main>
+<main id="view-alerts" style="display:none">
+  <div class="fgrid" style="grid-template-columns:minmax(340px,1.4fr) minmax(300px,1fr);margin-bottom:0">
+    <div class="fcard" style="margin-bottom:0">
+      <h3>Webhook 通知配置 <span id="al-state" class="pill">未启用</span></h3>
+      <div class="frow"><label>启用提醒</label><span><input type="checkbox" id="al-enabled"> 开启变化事件检测与推送</span></div>
+      <div class="frow"><label>Webhook 地址</label><textarea id="al-urls" rows="3" placeholder="每行一个地址，支持 http:// 与 https://（钉钉 / 飞书 / 企业微信机器人等）" style="flex:1;min-width:220px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;font-size:12px;font-family:Consolas,monospace"></textarea></div>
+      <div class="frow"><label>消息格式</label><select id="al-format"><option value="json">通用 JSON</option><option value="markdown">钉钉 / 飞书 Markdown</option><option value="wecom">企业微信 Markdown</option></select></div>
+      <div class="frow"><label>可选 Token</label><input type="text" id="al-token" placeholder="作为 X-LanWatch-Token 请求头发送（可选）"></div>
+      <div class="frow"><label>去重窗口(秒)</label><input type="number" id="al-dedup" min="0" max="86400" value="600"><span class="muted">同设备同类型事件在该时间内只推送一次</span></div>
+      <div class="frow" style="margin-bottom:0"><label style="width:auto">事件类型：</label>
+        <label class="muted"><input type="checkbox" id="al-unknown"> 陌生设备上线</label>
+        <label class="muted"><input type="checkbox" id="al-offline"> 已知设备离线</label>
+        <label class="muted"><input type="checkbox" id="al-ipchange"> IP 变动</label>
+      </div>
+      <div class="frow" style="margin-bottom:0;margin-top:9px"><label style="width:auto">过滤：</label>
+        <label class="muted"><input type="checkbox" id="al-namedonly"> 仅已命名/有主机名设备离线时提醒</label>
+        <label class="muted"><input type="checkbox" id="al-ignoreself"> 忽略本机</label>
+        <label class="muted"><input type="checkbox" id="al-ignorevirt"> 忽略隧道虚拟 MAC</label>
+      </div>
+      <div class="toolbar" style="margin:12px 0 0">
+        <button onclick="alertsSave()">保存配置</button>
+        <button class="secondary" onclick="alertsTest()">测试推送</button>
+        <button class="secondary" onclick="alertsClearDedup()">清空去重缓存</button>
+        <span class="muted">启用后首轮扫描建立基线，不会补发历史事件</span>
+      </div>
+    </div>
+    <div class="fcard" style="margin-bottom:0">
+      <h3>提醒统计</h3>
+      <div class="fgrid" style="grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px">
+        <div class="core-box"><div class="muted">事件总数</div><div class="kpi" id="al-total" style="font-size:22px">0</div></div>
+        <div class="core-box"><div class="muted">近 24 小时</div><div class="kpi" id="al-recent" style="font-size:22px">0</div></div>
+        <div class="core-box"><div class="muted">推送成功</div><div class="kpi" id="al-ok" style="font-size:22px">0</div></div>
+        <div class="core-box"><div class="muted">推送失败</div><div class="kpi" id="al-fail" style="font-size:22px">0</div></div>
+      </div>
+      <div class="sys-kv"><span class="muted">去重抑制次数</span><span id="al-suppressed">0</span></div>
+      <div class="sys-kv"><span class="muted">去重缓存条目</span><span id="al-keys">0</span></div>
+      <div class="sys-kv"><span class="muted">基线等待轮次</span><span id="al-skip">0</span></div>
+      <p class="muted" style="margin:12px 0 0;line-height:1.6">陌生上线：发现新 MAC；已知设备离线：由在线转离线（默认仅已命名或有主机名设备）；IP 变动：同一 MAC 的 IP 变更。相同设备 + 类型在去重窗口内只提醒一次。</p>
+    </div>
+  </div>
+  <div class="fcard" style="margin-top:14px">
+    <div class="toolbar" style="margin-bottom:10px">
+      <h3 style="margin:0;margin-right:12px">事件记录</h3>
+      <select id="al-filter" onchange="renderAlerts()" style="padding:5px 8px;border:1px solid var(--line);border-radius:6px">
+        <option value="all">全部事件</option>
+        <option value="unknown_online">陌生设备上线</option>
+        <option value="known_offline">已知设备离线</option>
+        <option value="ip_change">IP 变动</option>
+        <option value="test">测试推送</option>
+      </select>
+      <button class="secondary small" onclick="alertsLoad()">刷新</button>
+      <button class="secondary small" onclick="alertsClear()">清空记录</button>
+      <span class="muted" id="al-updated">-</span>
+    </div>
+    <div class="table-wrap"><table class="stable" id="al-tbl">
+      <thead><tr><th>时间</th><th>事件</th><th>设备</th><th>IP</th><th>MAC</th><th>厂商 / 类型</th><th>推送</th><th>详情 / 错误</th></tr></thead>
+      <tbody id="al-rows"><tr><td colspan="8">加载中…</td></tr></tbody>
+    </table></div>
   </div>
 </main>
 <main id="view-frp" style="display:none">
@@ -821,6 +883,7 @@ async function refresh(){
     document.getElementById('b-scan').textContent=d.scanning?'扫描中…':'空闲';
     document.getElementById('b-scan').className='badge '+(d.scanning?'scan':'');
     document.getElementById('b-last').textContent='最后扫描 '+fmt(d.last_scan);
+    document.getElementById('b-alert').textContent='事件 '+(d.alerts?d.alerts.recent_24h:0);
     document.getElementById('meta').textContent=`自动识别网卡 · 网段 ${d.subnet}.0/24 · 间隔 ${d.interval}s · 连续4轮未见判离线`;
     if(!editing) render();
   }catch(e){console.error(e)}
@@ -889,6 +952,95 @@ refresh();
 setInterval(()=>{if(document.getElementById('auto').checked)refresh()},10000);
 </script>
 <script>
+let ALERTS=null;
+const AL_KIND={unknown_online:'陌生设备上线',known_offline:'已知设备离线',ip_change:'IP 变动',test:'测试推送'};
+function alertsPayload(){
+  return {
+    enabled:document.getElementById('al-enabled').checked,
+    webhooks:document.getElementById('al-urls').value.split('\n').map(s=>s.trim()).filter(Boolean),
+    format:document.getElementById('al-format').value,
+    token:document.getElementById('al-token').value.trim(),
+    dedup_secs:Number(document.getElementById('al-dedup').value)||0,
+    unknown_online:document.getElementById('al-unknown').checked,
+    known_offline:document.getElementById('al-offline').checked,
+    ip_change:document.getElementById('al-ipchange').checked,
+    offline_named_only:document.getElementById('al-namedonly').checked,
+    ignore_self:document.getElementById('al-ignoreself').checked,
+    ignore_virtual:document.getElementById('al-ignorevirt').checked
+  };
+}
+async function alertsLoad(){
+  try{
+    const r=await fetch('/api/alerts');const d=await r.json();ALERTS=d;const c=d.config;
+    document.getElementById('al-enabled').checked=!!c.enabled;
+    document.getElementById('al-urls').value=(c.webhooks||[]).join('\n');
+    document.getElementById('al-format').value=c.format||'json';
+    document.getElementById('al-token').value=c.token||'';
+    document.getElementById('al-dedup').value=c.dedup_secs;
+    document.getElementById('al-unknown').checked=!!c.unknown_online;
+    document.getElementById('al-offline').checked=!!c.known_offline;
+    document.getElementById('al-ipchange').checked=!!c.ip_change;
+    document.getElementById('al-namedonly').checked=!!c.offline_named_only;
+    document.getElementById('al-ignoreself').checked=!!c.ignore_self;
+    document.getElementById('al-ignorevirt').checked=!!c.ignore_virtual;
+    const st=document.getElementById('al-state');
+    st.textContent=c.enabled?'已启用':'未启用';st.className='pill '+(c.enabled?'ok':'');
+    const s=d.stats||{};
+    document.getElementById('al-total').textContent=s.total||0;
+    document.getElementById('al-recent').textContent=s.recent_24h||0;
+    document.getElementById('al-ok').textContent=s.delivered||0;
+    document.getElementById('al-fail').textContent=s.failed||0;
+    document.getElementById('al-suppressed').textContent=s.suppressed||0;
+    document.getElementById('al-keys').textContent=s.dedup_keys||0;
+    document.getElementById('al-skip').textContent=s.skip_scans||0;
+    document.getElementById('al-updated').textContent='共 '+(d.events||[]).length+' 条（最多保留 300 条）';
+    renderAlerts();
+  }catch(e){console.error(e)}
+}
+async function alertsSave(){
+  const r=await fetch('/api/alerts/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(alertsPayload())});
+  const j=await r.json();
+  if(j.ok){toast('提醒配置已保存');await alertsLoad();await refresh()}
+  else toast('保存失败：'+(j.error||''));
+}
+async function alertsTest(){
+  const r=await fetch('/api/alerts/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(alertsPayload())});
+  const j=await r.json();
+  if(!j.ok){toast('配置有误：'+(j.error||''));return}
+  const t=await fetch('/api/alerts/test',{method:'POST'});const tj=await t.json();
+  toast(tj.delivered?'测试推送成功':'测试推送失败：'+(tj.error||''));
+  await alertsLoad();
+}
+async function alertsClear(){
+  await fetch('/api/alerts/clear',{method:'POST'});toast('事件记录已清空');await alertsLoad();await refresh();
+}
+async function alertsClearDedup(){
+  await fetch('/api/alerts/dedup/clear',{method:'POST'});toast('去重缓存已清空');await alertsLoad();
+}
+function renderAlerts(){
+  if(!ALERTS)return;
+  const f=document.getElementById('al-filter').value;
+  const evs=(ALERTS.events||[]).filter(e=>f==='all'||e.kind===f);
+  let html='';
+  for(const e of evs){
+    const ok=e.delivered, isTest=e.kind==='test';
+    const who=e.name||e.hostname||e.vendor||e.mac||'-';
+    html+=`<tr>
+      <td>${fmt(e.ts)}</td>
+      <td><span class="tag ${e.kind==='unknown_online'?'dtype':e.kind==='known_offline'?'rand':'host'}">${esc(AL_KIND[e.kind]||e.kind)}</span></td>
+      <td>${esc(who)}${e.hostname&&e.name?' <span class="tag host">'+esc(e.hostname)+'</span>':''}</td>
+      <td>${esc(e.ip||'-')}${e.old_ip?' <span class="muted">← '+esc(e.old_ip)+'</span>':''}</td>
+      <td class="muted">${esc(e.mac||'-')}</td>
+      <td class="muted">${esc(e.vendor||'-')}${e.device_type?' / '+esc(e.device_type):''}</td>
+      <td><span class="pill ${ok?'ok':'bad'}">${ok?'已推送':isTest?'失败':'未推送'}</span></td>
+      <td class="muted" title="${esc(e.error||e.message)}">${esc(e.error||e.message||'-')}</td>
+    </tr>`;
+  }
+  if(!html)html='<tr><td colspan="8" style="text-align:center;padding:28px" class="muted">暂无事件记录</td></tr>';
+  document.getElementById('al-rows').innerHTML=html;
+}
+</script>
+<script>
 const IS_WIN='__PLATFORM__'==='windows';
 let frpData=null, frpStatus=null, curTab='sys';
 function gv(id){return document.getElementById(id).value}
@@ -909,16 +1061,19 @@ function switchTab(t){
   curTab=t;
   document.getElementById('view-sys').style.display=t==='sys'?'':'none';
   document.getElementById('view-devices').style.display=t==='dev'?'':'none';
+  document.getElementById('view-alerts').style.display=t==='alerts'?'':'none';
   document.getElementById('view-frp').style.display=t==='frp'?'':'none';
   document.getElementById('view-wg').style.display=(t==='wg'&&!IS_WIN)?'':'none';
   document.getElementById('view-wg-win').style.display=(t==='wg'&&IS_WIN)?'':'none';
   document.getElementById('view-fs').style.display=t==='fs'?'':'none';
   document.getElementById('tab-btn-sys').className='tab'+(t==='sys'?' active':'');
   document.getElementById('tab-btn-dev').className='tab'+(t==='dev'?' active':'');
+  document.getElementById('tab-btn-alert').className='tab'+(t==='alerts'?' active':'');
   document.getElementById('tab-btn-frp').className='tab'+(t==='frp'?' active':'');
   document.getElementById('tab-btn-wg').className='tab'+(t==='wg'?' active':'');
   document.getElementById('tab-btn-fs').className='tab'+(t==='fs'?' active':'');
   if(t==='sys'){sysLoad(false)}
+  if(t==='alerts'){alertsLoad()}
   if(t==='frp'){frpReloadOverview();frpLoadStatus(true)}
   if(t==='wg'){if(IS_WIN)wgwLoad();else wgLoad(true)}
   if(t==='fs'){fsInit()}

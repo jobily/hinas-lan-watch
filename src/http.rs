@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::common::*;
 use crate::config::*;
+use crate::events::*;
 #[cfg(unix)]
 use crate::frp::handle_frp_api;
 #[cfg(windows)]
@@ -145,6 +146,99 @@ fn handle_devices_api(
     }
 }
 
+fn handle_alerts_api(
+    stream: &mut TcpStream,
+    method: &str,
+    path: &str,
+    body: &str,
+    st: &Arc<Mutex<AppState>>,
+    cfg: &Config,
+) {
+    match (method, path) {
+        ("GET", "/api/alerts") => {
+            let json = {
+                let g = st.lock().unwrap();
+                let evs: Vec<String> = g.alerts.events.iter().map(|e| e.to_json()).collect();
+                format!("{{\"ok\":true,\"config\":{},\"stats\":{},\"events\":[{}]}}",
+                    g.alerts.config.to_json(), g.alerts.summary_json(), evs.join(","))
+            };
+            api_json(stream, "200 OK", &json);
+        }
+        ("POST", "/api/alerts/config") => {
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("无效的 JSON 配置")); return; }
+            };
+            let mut g = st.lock().unwrap();
+            let was_enabled = g.alerts.config.enabled;
+            let mut new_cfg = g.alerts.config.clone();
+            if let Err(e) = new_cfg.apply_patch(&v) {
+                api_json(stream, "400 Bad Request", &j_err(&e));
+                return;
+            }
+            g.alerts.config = new_cfg;
+            if !was_enabled && g.alerts.config.enabled { g.alerts.skip_scans = 1; }
+            save_alert_state(&g.alerts, &cfg.data);
+            let out = g.alerts.config.to_json();
+            drop(g);
+            api_json(stream, "200 OK", &format!("{{\"ok\":true,\"config\":{}}}", out));
+        }
+        ("POST", "/api/alerts/test") => {
+            let (ev, acfg) = {
+                let mut g = st.lock().unwrap();
+                let ev = EventRec {
+                    ts: now_ts(), kind: "test".to_string(), mac: String::new(), ip: String::new(),
+                    old_ip: String::new(), name: String::new(), hostname: String::new(),
+                    vendor: String::new(), device_type: String::new(),
+                    message: "Webhook 连通性测试".to_string(), delivered: false, error: String::new(),
+                };
+                g.alerts.events.insert(0, ev.clone());
+                if g.alerts.events.len() > MAX_EVENTS { g.alerts.events.truncate(MAX_EVENTS); }
+                (ev, g.alerts.config.clone())
+            };
+            let (delivered, error) = if acfg.webhooks.is_empty() {
+                (false, "未配置 Webhook 地址".to_string())
+            } else {
+                let payload = build_payload(&acfg, &ev);
+                let mut errs = Vec::new();
+                for url in &acfg.webhooks {
+                    if let Err(e) = post_webhook(url, &acfg.token, &payload) {
+                        errs.push(format!("{} -> {}", url, e));
+                    }
+                }
+                (errs.is_empty(), errs.join("; "))
+            };
+            {
+                let mut g = st.lock().unwrap();
+                if let Some(rec) = g.alerts.events.iter_mut().find(|x| x.ts == ev.ts && x.kind == "test") {
+                    rec.delivered = delivered;
+                    rec.error = error.clone();
+                }
+                save_alert_state(&g.alerts, &cfg.data);
+            }
+            api_json(stream, "200 OK", &format!(
+                "{{\"ok\":{},\"delivered\":{},\"error\":\"{}\"}}", delivered, delivered, json_esc(&error)
+            ));
+        }
+        ("POST", "/api/alerts/clear") => {
+            let mut g = st.lock().unwrap();
+            g.alerts.events.clear();
+            g.alerts.suppressed = 0;
+            save_alert_state(&g.alerts, &cfg.data);
+            drop(g);
+            api_json(stream, "200 OK", &j_ok("事件记录已清空"));
+        }
+        ("POST", "/api/alerts/dedup/clear") => {
+            let mut g = st.lock().unwrap();
+            g.alerts.dedup.clear();
+            save_alert_state(&g.alerts, &cfg.data);
+            drop(g);
+            api_json(stream, "200 OK", &j_ok("去重缓存已清空"));
+        }
+        _ => api_json(stream, "404 Not Found", &j_err("not found")),
+    }
+}
+
 pub(crate) fn handle_client(
     mut stream: TcpStream,
     st: &Arc<Mutex<AppState>>,
@@ -173,6 +267,8 @@ pub(crate) fn handle_client(
         } else {
             handle_wg_api_win(&mut stream, method, path, &req.query, &req.body);
         }
+    } else if path.starts_with("/api/alerts") {
+        handle_alerts_api(&mut stream, method, path, &req.body, st, cfg);
     } else if path.starts_with("/api/sys/") {
         handle_sys_api(&mut stream, method, path, &req.query);
     } else if path.starts_with("/api/fs/") {

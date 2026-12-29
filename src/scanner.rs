@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 #[cfg(unix)]
 use std::fs;
 use std::net::{SocketAddr, TcpStream, UdpSocket};
@@ -252,8 +252,10 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str, subnet_manual
     }
 
     let now = now_ts();
-    {
+    let produced = {
         let mut g = st.lock().unwrap();
+        let before: BTreeMap<String, (bool, String, String)> = g.devices.iter()
+            .map(|(mac, d)| (mac.clone(), (d.online, d.ip.clone(), d.name.clone()))).collect();
         for (mac, ip) in &found {
             let is_self = self_mac.as_deref() == Some(mac.as_str())
                 || self_ip.as_deref() == Some(ip.as_str());
@@ -315,5 +317,9 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str, subnet_manual
         g.scanning = false;
         g.scan_count += 1;
         save_state(&g, data_path);
-    }
+        let produced = crate::events::detect_events(&mut g, &before, now);
+        crate::events::save_alert_state(&g.alerts, data_path);
+        produced
+    };
+    crate::events::deliver_events(Arc::clone(st), produced, data_path);
 }

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use crate::common::*;
+use crate::events::AlertState;
 use crate::oui::{mac_kind, vendor_for_mac};
 
 // ---------------- Model ----------------
@@ -93,14 +94,16 @@ pub(crate) struct AppState {
     pub(crate) scan_count: u64,
     pub(crate) subnet: String,
     pub(crate) interval: u64,
+    pub(crate) alerts: AlertState,
 }
 
 impl AppState {
     pub(crate) fn to_json(&self) -> String {
         let devs: Vec<String> = self.devices.values().map(|d| d.to_json()).collect();
         format!(
-            "{{\"now\":{},\"last_scan\":{},\"scanning\":{},\"scan_count\":{},\"subnet\":\"{}\",\"interval\":{},\"devices\":[{}]}}",
-            now_ts(), self.last_scan, self.scanning, self.scan_count, json_esc(&self.subnet), self.interval, devs.join(",")
+            "{{\"now\":{},\"last_scan\":{},\"scanning\":{},\"scan_count\":{},\"subnet\":\"{}\",\"interval\":{},\"alerts\":{},\"devices\":[{}]}}",
+            now_ts(), self.last_scan, self.scanning, self.scan_count, json_esc(&self.subnet), self.interval,
+            self.alerts.summary_json(), devs.join(",")
         )
     }
 }

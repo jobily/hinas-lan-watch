@@ -6,6 +6,7 @@
 //! - `scanner`    : ARP / ICMP / TCP LAN discovery
 //! - `net_detect` / `oui` / `oui_data` / `name_discovery` : adapter detection,
 //!   IEEE vendor registry, NetBIOS/mDNS names and device classification
+//! - `events`     : change-event de-duplication and webhook notifications
 //! - `http`       : HTTP request parsing and top-level router
 //! - `frp`        : FRP server/client configuration
 //! - `wireguard`  : WireGuard server and peer management
@@ -15,6 +16,7 @@
 
 mod common;
 mod config;
+mod events;
 mod fs_browser;
 mod http;
 mod name_discovery;
@@ -45,6 +47,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::config::{load_state, state_path_default, AppState, Config};
+use crate::events::load_alert_state;
 use crate::net_detect::detect_lan_subnet;
 use crate::http::handle_client;
 use crate::scanner::run_scan;
@@ -106,6 +109,7 @@ fn main() {
         scan_count: 0,
         subnet: cfg.subnet.clone(),
         interval: cfg.interval,
+        alerts: load_alert_state(&cfg.data),
     }));
     let trigger: ScanTrigger = Arc::new((Mutex::new(false), Condvar::new()));
 
