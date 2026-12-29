@@ -36,8 +36,16 @@ tr.offline td{color:#6b7280;background:#fafbfc}
 .tag.host{background:#f3e8ff;color:#7e22ce}
 .tag.dtype{background:#dbeafe;color:#1d4ed8}
 .name-cell{display:flex;align-items:center;gap:6px}
-.name-cell input{width:170px;padding:5px 8px;border:1px solid transparent;border-radius:5px;font-size:13px;background:transparent}
+.name-cell input{width:150px;min-width:90px;padding:5px 8px;border:1px solid transparent;border-radius:5px;font-size:13px;background:transparent}
 .name-cell input:hover,.name-cell input:focus{border-color:var(--blue);background:#fff;outline:none}
+.tag-stack{display:inline-flex;align-items:center;flex:0 0 auto;max-width:132px;cursor:help}
+.tag-stack>.tag{flex:0 1 auto;max-width:98px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:0}
+.tag-stack>.tag:not(:first-child){display:none}
+.tag-more{display:inline-block;background:#f1f5f9;color:#475569;font-size:11px;padding:1px 5px;border-radius:4px;margin-left:4px;flex:0 0 auto}
+.cell-ellipsis{display:inline-block;max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;cursor:help}
+.float-tip{position:fixed;z-index:9999;max-width:380px;background:#1e293b;color:#fff;padding:8px 11px;border-radius:7px;font-size:12px;line-height:1.6;box-shadow:0 8px 24px rgba(15,23,42,.28);pointer-events:none;white-space:normal;word-break:break-word;opacity:0;visibility:hidden;transition:opacity .1s}
+.float-tip.show{opacity:.97;visibility:visible}
+.float-tip .tip-row{margin:1px 0}
 .muted{color:var(--muted);font-size:12px}
 .hist-box{padding:10px 20px;background:#f8fafc}
 .hist-box table{min-width:auto;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--line)}
@@ -286,7 +294,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
   <div class="card table-wrap">
     <table>
       <thead><tr>
-        <th>状态</th><th>设备名称（可编辑）</th><th>IP 地址</th><th>MAC 地址</th><th>类型参考</th>
+        <th>状态</th><th>设备名称（可编辑）</th><th>IP 地址</th><th>MAC 地址</th><th style="width:160px">类型参考</th>
         <th>本次上线时间</th><th>最近下线时间</th><th>时长</th><th>历史记录</th>
       </tr></thead>
       <tbody id="rows"><tr><td colspan="9" style="text-align:center;padding:30px">加载中…</td></tr></tbody>
@@ -867,12 +875,38 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
   </div>
 </div>
 <div id="toast" class="toast"></div>
+<div id="float-tip" class="float-tip"></div>
 <script>
 let DATA=null, expanded=new Set(), editing=false, editingMac=null;
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function fmt(ts){if(!ts)return '-';const d=new Date(ts*1000);const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`}
 function dur(sec){if(sec<0)sec=0;const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60),s=Math.floor(sec%60);if(d>0)return `${d}天${h}小时`;if(h>0)return `${h}小时${m}分`;if(m>0)return `${m}分${s}秒`;return `${s}秒`}
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800)}
+let tipEl=null;
+function showFloatTip(el){
+  const tip=document.getElementById('float-tip');
+  const html=el.getAttribute('data-tip-html');
+  if(html!==null)tip.innerHTML=html;else tip.textContent=el.getAttribute('data-tip')||'';
+  if(!tip.textContent.trim())return;
+  tip.classList.add('show');
+  const r=el.getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight;
+  let left=r.left,top=r.bottom+8;
+  if(left+tw>innerWidth-10)left=innerWidth-tw-10;
+  if(left<10)left=10;
+  if(top+th>innerHeight-10)top=r.top-th-8;
+  if(top<10)top=10;
+  tip.style.left=left+'px';tip.style.top=top+'px';
+}
+function hideFloatTip(){tipEl=null;document.getElementById('float-tip').classList.remove('show')}
+document.addEventListener('mouseover',e=>{
+  const t=e.target.closest('.has-tip');
+  if(t){if(t!==tipEl){tipEl=t;showFloatTip(t)}}else if(tipEl)hideFloatTip();
+});
+document.addEventListener('mouseout',e=>{
+  const t=e.target.closest('.has-tip');
+  if(t&&!t.contains(e.relatedTarget))hideFloatTip();
+});
+window.addEventListener('scroll',hideFloatTip,true);
 async function refresh(){
   try{
     const r=await fetch('/api/devices');const d=await r.json();
@@ -904,19 +938,25 @@ function render(){
     if(q&&!(d.name||'').toLowerCase().includes(q)&&!(d.hostname||'').toLowerCase().includes(q)&&!d.ip.includes(q)&&!d.mac.includes(q)&&!(d.vendor||'').toLowerCase().includes(q))continue;
     const isOpen=d.online;
     const tLabel=isOpen?`<span class="muted">本次已在线</span> ${dur(now-d.current_start)}`:(d.last_offline?`<span class="muted">已离线</span> ${dur(now-d.last_offline)}`:'-');
-    const label=d.name?esc(d.name):`<span class="muted">${esc(d.vendor)}</span>`;
+    const tags=[];
+    if(d.hostname)tags.push(['host','主机名：'+d.hostname,d.hostname]);
+    if(d.device_type){const dt=DTYPE_LABEL[d.device_type]||d.device_type;tags.push(['dtype','设备类型：'+dt,dt]);}
+    if(d.is_self)tags.push(['self','本机','本机']);
+    let tagHtml='';
+    if(tags.length){
+      const tipHtml=tags.map(t=>`<div class="tip-row">${esc(t[1])}</div>`).join('');
+      tagHtml=`<span class="tag-stack has-tip" data-tip-html="${esc(tipHtml)}"><span class="tag ${tags[0][0]}">${esc(tags[0][2])}</span>${tags.length>1?'<span class="tag-more">...</span>':''}</span>`;
+    }
     html+=`<tr class="${isOpen?'':'offline'}">
       <td><span class="dot ${isOpen?'on':'off'}"></span>${isOpen?'在线':'离线'}</td>
       <td><div class="name-cell">
         <input id="in-${esc(d.mac)}" value="${esc(d.name)}" placeholder="${esc(d.hostname||d.vendor)}" data-mac="${esc(d.mac)}" onfocus="editing=true;editingMac='${esc(d.mac)}'" onblur="setTimeout(()=>{editing=false},150)" onkeydown="if(event.key==='Enter')saveName('${esc(d.mac)}')">
         <button class="small secondary" onclick="saveName('${esc(d.mac)}')">保存</button>
-        ${d.hostname?`<span class="tag host" title="NetBIOS/mDNS 自动发现的主机名">${esc(d.hostname)}</span>`:''}
-        ${d.device_type?`<span class="tag dtype" title="按主机名 / 服务端口 / 厂商推断的设备类型">${esc(DTYPE_LABEL[d.device_type]||d.device_type)}</span>`:''}
-        ${d.is_self?'<span class="tag self">本机</span>':''}
+        ${tagHtml}
       </div></td>
       <td>${esc(d.ip)}</td>
       <td class="muted">${esc(d.mac)}${d.mac_kind==='random'?'<span class="tag rand" title="本地管理位=1，设备启用了随机/隐私 MAC">随机</span>':d.mac_kind==='virtual'?'<span class="tag virt" title="L3/隧道无 ARP 条目，按 IP 生成稳定虚拟 MAC">隧道</span>':''}</td>
-      <td class="muted" title="${esc(d.vendor)}">${esc(d.vendor)}</td>
+      <td><span class="cell-ellipsis has-tip" data-tip="${esc(d.vendor||'-')}">${esc(d.vendor)}</span></td>
       <td>${isOpen?fmt(d.current_start):'-'}</td>
       <td>${d.last_offline?fmt(d.last_offline):'-'}</td>
       <td>${tLabel}</td>
