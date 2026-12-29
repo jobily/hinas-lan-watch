@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::UdpSocket;
 use crate::common::*;
 
 // ---------------- Model ----------------
@@ -86,7 +85,6 @@ pub(crate) struct AppState {
     pub(crate) scanning: bool,
     pub(crate) scan_count: u64,
     pub(crate) subnet: String,
-    pub(crate) subnet_pinned: bool,
     pub(crate) interval: u64,
 }
 
@@ -94,9 +92,8 @@ impl AppState {
     pub(crate) fn to_json(&self) -> String {
         let devs: Vec<String> = self.devices.values().map(|d| d.to_json()).collect();
         format!(
-            "{{\"now\":{},\"last_scan\":{},\"scanning\":{},\"scan_count\":{},\"subnet\":\"{}\",\"subnet_pinned\":{},\"interval\":{},\"devices\":[{}]}}",
-            now_ts(), self.last_scan, self.scanning, self.scan_count, json_esc(&self.subnet),
-            self.subnet_pinned, self.interval, devs.join(",")
+            "{{\"now\":{},\"last_scan\":{},\"scanning\":{},\"scan_count\":{},\"subnet\":\"{}\",\"interval\":{},\"devices\":[{}]}}",
+            now_ts(), self.last_scan, self.scanning, self.scan_count, json_esc(&self.subnet), self.interval, devs.join(",")
         )
     }
 }
@@ -123,32 +120,6 @@ pub(crate) fn save_state(st: &AppState, path: &str) {
     if fs::write(&tmp, json.as_bytes()).is_ok() {
         let _ = fs::rename(&tmp, path);
     }
-}
-
-/// Return a subnet explicitly pinned via the Web UI (`subnet_pinned: true`).
-pub(crate) fn load_subnet(path: &str) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
-    let v = parse_json(&content)?;
-    if !v.get("subnet_pinned").and_then(|x| x.as_bool()).unwrap_or(false) { return None; }
-    let s = v.get("subnet")?.as_str()?.trim().to_string();
-    if valid_subnet(&s) { Some(s) } else { None }
-}
-
-/// Validate a /24 prefix written as `a.b.c`.
-pub(crate) fn valid_subnet(s: &str) -> bool {
-    let parts: Vec<&str> = s.trim().split('.').collect();
-    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.parse::<u8>().is_ok())
-}
-
-/// Guess the /24 of the default-route interface (works with VPN / multi-NIC hosts).
-pub(crate) fn detect_default_subnet() -> Option<String> {
-    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.connect("8.8.8.8:80").ok()?;
-    let ip = sock.local_addr().ok()?.ip().to_string();
-    let o: Vec<u8> = ip.split('.').filter_map(|p| p.parse::<u8>().ok()).collect();
-    if o.len() != 4 { return None; }
-    if o[0] == 0 || o[0] == 127 || (o[0] == 169 && o[1] == 254) { return None; }
-    Some(format!("{}.{}.{}", o[0], o[1], o[2]))
 }
 
 pub(crate) fn guess_vendor(mac: &str) -> String {
@@ -182,6 +153,7 @@ pub(crate) fn guess_vendor(mac: &str) -> String {
 pub(crate) struct Config {
     pub(crate) port: u16,
     pub(crate) subnet: String,
+    pub(crate) subnet_manual: bool,
     pub(crate) interval: u64,
     pub(crate) data: String,
     pub(crate) title: String,

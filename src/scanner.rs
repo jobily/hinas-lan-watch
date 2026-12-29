@@ -167,11 +167,19 @@ pub(crate) fn local_net_info(subnet: &str) -> (Option<String>, Option<String>) {
     (local_ip, local_mac)
 }
 
-pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str) {
+pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str, subnet_manual: bool) {
     let subnet = {
         let mut g = st.lock().unwrap();
         if g.scanning { return; }
         g.scanning = true;
+        if !subnet_manual {
+            if let Some((sub, ip)) = crate::net_detect::detect_lan_subnet() {
+                if sub != g.subnet {
+                    println!("LAN adapter changed ({}), subnet {} -> {}", ip, g.subnet, sub);
+                    g.subnet = sub;
+                }
+            }
+        }
         g.subnet.clone()
     };
     let ips: Vec<String> = (1..=254u8).map(|i| format!("{}.{}", subnet, i)).collect();
@@ -222,6 +230,8 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str) {
                 entry.history.push(Session { ip: ip.clone(), start: entry.current_start, end: 0 });
             }
         }
+        let stale_prefix = format!("{}.", subnet);
+        let mut prune: Vec<String> = Vec::new();
         for (mac, dev) in g.devices.iter_mut() {
             if found.contains_key(mac) { continue; }
             if dev.online {
@@ -233,7 +243,12 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str) {
                     for s in dev.history.iter_mut() { if s.end == 0 { s.end = now; } }
                 }
             }
+            // Drop IP-derived virtual MACs belonging to a previous subnet.
+            if mac.starts_with("02:00:") && !dev.ip.starts_with(&stale_prefix) {
+                prune.push(mac.clone());
+            }
         }
+        for mac in prune { g.devices.remove(&mac); }
         for dev in g.devices.values_mut() {
             if dev.history.len() > MAX_HISTORY {
                 let n = dev.history.len() - MAX_HISTORY;
