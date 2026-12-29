@@ -239,16 +239,27 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str, subnet_manual
     }
 
     let mut found: HashMap<String, String> = HashMap::new();
+    let mut real_ip_macs: HashMap<String, String> = HashMap::new();
     for ip in &online_ips {
-        let mac = if self_ip.as_deref() == Some(ip.as_str()) {
-            self_mac.clone().unwrap_or_else(|| virtual_mac(ip))
+        let mac: Option<String> = if self_ip.as_deref() == Some(ip.as_str()) {
+            Some(self_mac.clone().unwrap_or_else(|| virtual_mac(ip)))
         } else {
-            arp.get(ip).cloned().unwrap_or_else(|| virtual_mac(ip))
+            arp.get(ip).cloned()
         };
-        found.insert(mac, ip.clone());
+        if let Some(mac) = mac {
+            real_ip_macs.insert(ip.clone(), mac.clone());
+            found.insert(mac, ip.clone());
+        }
     }
     if let (Some(sip), Some(smac)) = (&self_ip, &self_mac) {
         found.insert(smac.clone(), sip.clone());
+        real_ip_macs.insert(sip.clone(), smac.clone());
+    }
+    // Only synthesize a virtual MAC for online hosts that truly lack an ARP entry.
+    for ip in &online_ips {
+        if !real_ip_macs.contains_key(ip) {
+            found.insert(virtual_mac(ip), ip.clone());
+        }
     }
 
     let now = now_ts();
@@ -301,8 +312,10 @@ pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str, subnet_manual
                     for s in dev.history.iter_mut() { if s.end == 0 { s.end = now; } }
                 }
             }
-            // Drop IP-derived virtual MACs belonging to a previous subnet.
-            if mac.starts_with("02:00:") && !dev.ip.starts_with(&stale_prefix) {
+            // Drop stale IP-derived virtual MACs once a real MAC is known for
+            // that IP, or when they belong to a previous subnet.
+            if mac.starts_with("02:00:")
+                && (!found.contains_key(mac) || !dev.ip.starts_with(&stale_prefix)) {
                 prune.push(mac.clone());
             }
         }
