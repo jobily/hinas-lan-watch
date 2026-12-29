@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 use crate::common::*;
 use crate::config::*;
+use crate::oui::is_unicast_mac;
 
 pub(crate) const MAX_HISTORY: usize = 200;
 pub(crate) const OFFLINE_AFTER_MISSES: u32 = 4;
@@ -54,19 +55,17 @@ pub(crate) fn parallel_filter(items: Vec<String>, batch: usize, f: fn(&str) -> b
     result
 }
 
+/// Accept only 12-digit unicast hardware addresses: exclude broadcast,
+/// multicast (IEEE group bit = 1), all-zero and unresolved placeholders.
 pub(crate) fn valid_mac(mac: &str) -> bool {
-    let parts: Vec<&str> = if mac.contains(':') {
-        mac.split(':').collect()
-    } else if mac.contains('-') {
-        mac.split('-').collect()
-    } else {
+    let has_sep = mac.contains(':') || mac.contains('-');
+    if !has_sep { return false; }
+    let parts: Vec<&str> = if mac.contains(':') { mac.split(':').collect() }
+                           else { mac.split('-').collect() };
+    if parts.len() != 6 || !parts.iter().all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit())) {
         return false;
-    };
-    let norm = parts.join(":");
-    parts.len() == 6
-        && parts.iter().all(|p| p.len() == 2 && u8::from_str_radix(p, 16).is_ok())
-        && norm != "00:00:00:00:00:00"
-        && norm != "ff:ff:ff:ff:ff:ff"
+    }
+    is_unicast_mac(&parts.join(""))
 }
 
 fn norm_mac(mac: &str) -> String {
@@ -87,13 +86,30 @@ fn virtual_mac(ip: &str) -> String {
 #[cfg(unix)]
 pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
+    let prefix = format!("{}.", subnet);
+    // Prefer `ip -4 neigh show` (modern Linux: carries reachability state).
+    let out = cached_cmd(3000, "ip", &["-4", "neigh", "show"]);
+    for line in out.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 3 || !parts[0].starts_with(&prefix) { continue; }
+        let state = parts.last().copied().unwrap_or("");
+        if !matches!(state, "REACHABLE" | "STALE" | "DELAY" | "PROBE" | "FRESH") { continue; }
+        let mut mac = "";
+        for i in 0..parts.len().saturating_sub(1) {
+            if parts[i] == "lladdr" { mac = parts[i + 1]; break; }
+        }
+        let mac = norm_mac(mac);
+        if valid_mac(&mac) { map.insert(parts[0].to_string(), mac); }
+    }
+    if !map.is_empty() { return map; }
+    // Fallback for minimal images without iproute2.
     if let Ok(content) = fs::read_to_string("/proc/net/arp") {
         for line in content.lines().skip(1) {
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() < 6 { continue; }
             let flags = u32::from_str_radix(parts[2].trim_start_matches("0x"), 16).unwrap_or(0);
-            let mac = parts[3].to_lowercase();
-            if flags & 0x2 != 0 && parts[0].starts_with(&format!("{}.", subnet)) && valid_mac(&mac) {
+            let mac = norm_mac(parts[3]);
+            if flags & 0x2 != 0 && parts[0].starts_with(&prefix) && valid_mac(&mac) {
                 map.insert(parts[0].to_string(), mac);
             }
         }
@@ -104,14 +120,19 @@ pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
 /// Windows `arp -a` format:
 ///   Internet Address      Physical Address      Type
 ///   192.168.1.1            aa-bb-cc-dd-ee-ff     dynamic
+/// Skip `static` (hand-pinned) and `invalid` rows; non-English Windows type
+/// columns are left to the unicast-MAC filter.
 #[cfg(windows)]
 pub(crate) fn read_arp(subnet: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
+    let prefix = format!("{}.", subnet);
     let out = cached_cmd(3000, "arp", &["-a"]);
     for line in out.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() < 3 { continue; }
-        if !parts[0].starts_with(&format!("{}.", subnet)) { continue; }
+        let typ = parts[2].to_lowercase();
+        if typ == "static" || typ == "invalid" { continue; }
+        if !parts[0].starts_with(&prefix) { continue; }
         let mac = norm_mac(parts[1]);
         if valid_mac(&mac) {
             map.insert(parts[0].to_string(), mac);

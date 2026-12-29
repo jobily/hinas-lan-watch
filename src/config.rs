@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use crate::common::*;
+use crate::oui::{mac_kind, vendor_for_mac};
 
 // ---------------- Model ----------------
 #[derive(Clone)]
@@ -48,8 +49,8 @@ impl Device {
     pub(crate) fn to_json(&self) -> String {
         let hist: Vec<String> = self.history.iter().map(|s| s.to_json()).collect();
         format!(
-            "{{\"mac\":\"{}\",\"name\":\"{}\",\"vendor\":\"{}\",\"ip\":\"{}\",\"online\":{},\"is_self\":{},\"first_seen\":{},\"last_seen\":{},\"current_start\":{},\"last_offline\":{},\"miss_count\":{},\"history\":[{}]}}",
-            json_esc(&self.mac), json_esc(&self.name), json_esc(&guess_vendor(&self.mac)), json_esc(&self.ip),
+            "{{\"mac\":\"{}\",\"name\":\"{}\",\"vendor\":\"{}\",\"mac_kind\":\"{}\",\"ip\":\"{}\",\"online\":{},\"is_self\":{},\"first_seen\":{},\"last_seen\":{},\"current_start\":{},\"last_offline\":{},\"miss_count\":{},\"history\":[{}]}}",
+            json_esc(&self.mac), json_esc(&self.name), json_esc(&vendor_for_mac(&self.mac)), mac_kind(&self.mac).as_str(), json_esc(&self.ip),
             self.online, self.is_self, self.first_seen, self.last_seen, self.current_start, self.last_offline,
             self.miss_count, hist.join(",")
         )
@@ -121,34 +122,6 @@ pub(crate) fn save_state(st: &AppState, path: &str) {
         let _ = fs::rename(&tmp, path);
     }
 }
-
-pub(crate) fn guess_vendor(mac: &str) -> String {
-    let m = mac.to_lowercase();
-    let table: &[(&str, &str)] = &[
-        ("dc:d8:7c", "京东云网络设备"),
-        ("10:04:c1", "京东云网络设备"),
-        ("70:03:9f", "乐鑫ESP(智能家居)"),
-        ("c4:4f:33", "乐鑫ESP(智能家居)"),
-        ("c8:2b:96", "乐鑫ESP(智能家居)"),
-        ("84:f3:eb", "乐鑫ESP(智能家居)"),
-        ("cc:50:e3", "乐鑫ESP(智能家居)"),
-        ("78:0f:77", "博联Broadlink"),
-        ("b8:b1:ea", "荣耀 Honor"),
-        ("00:e0:fc", "华为"), ("4c:1f:cc", "华为"), ("88:25:93", "华为"),
-        ("28:6c:07", "小米"), ("50:ec:50", "小米"), ("64:b4:73", "小米"), ("9c:99:a0", "小米"),
-        ("14:cc:20", "TP-Link"), ("5c:63:bf", "TP-Link"), ("ec:08:6b", "TP-Link"),
-        ("a4:83:e7", "Apple"), ("f0:18:98", "Apple"), ("3c:22:fb", "Apple"),
-        ("3c:97:0e", "TP-Link"), ("48:5d:60", "三星"),
-    ];
-    for (prefix, name) in table {
-        if m.starts_with(prefix) { return name.to_string(); }
-    }
-    if let Ok(first) = u8::from_str_radix(&m[..2.min(m.len())], 16) {
-        if first & 0x02 != 0 { return "随机MAC(隐私地址)".to_string(); }
-    }
-    "未知厂商".to_string()
-}
-
 
 pub(crate) struct Config {
     pub(crate) port: u16,

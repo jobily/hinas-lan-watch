@@ -16,6 +16,8 @@ mod config;
 mod fs_browser;
 mod http;
 mod net_detect;
+mod oui;
+mod oui_data;
 mod platform;
 mod scanner;
 mod sysmon;
