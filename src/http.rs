@@ -202,7 +202,7 @@ fn handle_alerts_api(
                 let payload = build_payload(&acfg, &ev);
                 let mut errs = Vec::new();
                 for url in &acfg.webhooks {
-                    if let Err(e) = post_webhook(url, &acfg.token, &payload) {
+                    if let Err(e) = post_webhook(url, &acfg.token, &payload, &acfg.format) {
                         errs.push(format!("{} -> {}", url, e));
                     }
                 }

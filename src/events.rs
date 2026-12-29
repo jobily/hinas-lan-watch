@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -27,7 +27,7 @@ pub(crate) struct AlertConfig {
     pub(crate) enabled: bool,
     pub(crate) webhooks: Vec<String>,
     pub(crate) token: String,
-    pub(crate) format: String, // "json" | "markdown" | "wecom"
+    pub(crate) format: String, // "json" | "markdown" | "wecom" | "serverchan"
     pub(crate) unknown_online: bool,
     pub(crate) known_offline: bool,
     pub(crate) ip_change: bool,
@@ -79,8 +79,8 @@ impl AlertConfig {
         if let Some(x) = v.get("token").and_then(|x| x.as_str()) { self.token = x.trim().to_string(); }
         if let Some(x) = v.get("format").and_then(|x| x.as_str()) {
             let f = x.trim().to_lowercase();
-            if !matches!(f.as_str(), "json" | "markdown" | "wecom") {
-                return Err("format 仅支持 json / markdown / wecom".to_string());
+            if !matches!(f.as_str(), "json" | "markdown" | "wecom" | "serverchan") {
+                return Err("format 仅支持 json / markdown / wecom / serverchan".to_string());
             }
             self.format = f;
         }
@@ -114,7 +114,7 @@ impl AlertConfig {
         });
         c.token = json_str(v, "token");
         let fmt = json_str(v, "format").to_lowercase();
-        if matches!(fmt.as_str(), "json" | "markdown" | "wecom") { c.format = fmt; }
+        if matches!(fmt.as_str(), "json" | "markdown" | "wecom" | "serverchan") { c.format = fmt; }
         if let Some(x) = v.get("unknown_online").and_then(|x| x.as_bool()) { c.unknown_online = x; }
         if let Some(x) = v.get("known_offline").and_then(|x| x.as_bool()) { c.known_offline = x; }
         if let Some(x) = v.get("ip_change").and_then(|x| x.as_bool()) { c.ip_change = x; }
@@ -448,18 +448,29 @@ pub(crate) fn build_payload(cfg: &AlertConfig, ev: &EventRec) -> String {
         if ev.device_type.is_empty() { "-" } else { &ev.device_type },
         ev.message
     );
+    let subject = format!("内网设备提醒 · {}", title);
     match cfg.format.as_str() {
         "markdown" => format!(
-            "{{\"msgtype\":\"markdown\",\"markdown\":{{\"title\":\"内网设备提醒 · {}\",\"text\":\"{}\"}}}}",
-            json_esc(title), json_esc(&lines)
+            "{{\"msgtype\":\"markdown\",\"markdown\":{{\"title\":\"{}\",\"text\":\"{}\"}}}}",
+            json_esc(&subject), json_esc(&lines)
         ),
         "wecom" => format!(
             "{{\"msgtype\":\"markdown\",\"markdown\":{{\"content\":\"{}\"}}}}",
             json_esc(&lines)
         ),
+        "serverchan" => {
+            // Server酱 Turbo: POST JSON {title, desp}; desp supports Markdown.
+            // Drop the redundant first heading line since it is already in `title`.
+            let desp = lines.split_once('\n').map(|(_, rest)| rest.trim_start()).unwrap_or(&lines);
+            format!(
+                "{{\"title\":\"{}\",\"desp\":\"{}\"}}",
+                json_esc(&subject), json_esc(desp)
+            )
+        }
         _ => format!(
-            "{{\"event\":\"{}\",\"event_name\":\"{}\",\"ts\":{},\"time\":\"{}\",\"mac\":\"{}\",\"ip\":\"{}\",\"old_ip\":\"{}\",\"name\":\"{}\",\"hostname\":\"{}\",\"vendor\":\"{}\",\"device_type\":\"{}\",\"message\":\"{}\"}}",
-            json_esc(&ev.kind), json_esc(title), ev.ts, json_esc(&time), json_esc(&ev.mac),
+            "{{\"event\":\"{}\",\"event_name\":\"{}\",\"title\":\"{}\",\"desp\":\"{}\",\"ts\":{},\"time\":\"{}\",\"mac\":\"{}\",\"ip\":\"{}\",\"old_ip\":\"{}\",\"name\":\"{}\",\"hostname\":\"{}\",\"vendor\":\"{}\",\"device_type\":\"{}\",\"message\":\"{}\"}}",
+            json_esc(&ev.kind), json_esc(title), json_esc(&subject), json_esc(&lines),
+            ev.ts, json_esc(&time), json_esc(&ev.mac),
             json_esc(&ev.ip), json_esc(&ev.old_ip), json_esc(&ev.name), json_esc(&ev.hostname),
             json_esc(&ev.vendor), json_esc(&ev.device_type), json_esc(&ev.message)
         ),
@@ -481,7 +492,7 @@ pub(crate) fn validate_webhook_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn post_http(token: &str, payload: &str, host: &str, path: &str) -> Result<(), String> {
+fn post_http(token: &str, payload: &str, host: &str, path: &str) -> Result<String, String> {
     let addr = host.to_socket_addrs().map_err(|e| format!("域名解析失败: {}", e))?.next()
         .ok_or_else(|| "域名无可用地址".to_string())?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
@@ -502,10 +513,25 @@ fn post_http(token: &str, payload: &str, host: &str, path: &str) -> Result<(), S
     if !(200..300).contains(&code) {
         return Err(format!("HTTP {}", code));
     }
-    Ok(())
+    let mut content_len: usize = 0;
+    loop {
+        let mut h = String::new();
+        if reader.read_line(&mut h).map_err(|e| format!("读取响应失败: {}", e))? == 0 { break; }
+        if h == "\r\n" || h == "\n" { break; }
+        if let Some((k, v)) = h.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse::<usize>().unwrap_or(0);
+            }
+        }
+    }
+    let mut body = String::new();
+    if content_len > 0 {
+        let _ = reader.take(content_len as u64).read_to_string(&mut body);
+    }
+    Ok(body)
 }
 
-fn post_https(url: &str, token: &str, payload: &str) -> Result<(), String> {
+fn post_https(url: &str, token: &str, payload: &str) -> Result<String, String> {
     let bin = if cfg!(windows) { "curl.exe" } else { "curl" };
     let mut cmd = Command::new(bin);
     cmd.args(["-sS", "--connect-timeout", "5", "--max-time", "8", "-X", "POST",
@@ -530,10 +556,14 @@ fn post_https(url: &str, token: &str, payload: &str) -> Result<(), String> {
     if !(200..300).contains(&code) {
         return Err(format!("HTTP {}", code));
     }
-    Ok(())
+    let body = match text.rsplit_once('\n') {
+        Some((b, _)) => b.to_string(),
+        None => String::new(),
+    };
+    Ok(body)
 }
 
-pub(crate) fn post_webhook(url: &str, token: &str, payload: &str) -> Result<(), String> {
+pub(crate) fn post_webhook(url: &str, token: &str, payload: &str, format: &str) -> Result<(), String> {
     validate_webhook_url(url)?;
     if token.chars().any(|c| c.is_control()) {
         return Err("Token 含非法字符".to_string());
@@ -548,8 +578,21 @@ pub(crate) fn post_webhook(url: &str, token: &str, payload: &str) -> Result<(), 
         None => (authority, if url.starts_with("https://") { 443 } else { 80 }),
     };
     let host_hdr = if port == 80 || port == 443 { host.to_string() } else { format!("{}:{}", host, port) };
-    if url.starts_with("https://") { post_https(url, token, payload) }
-    else { post_http(token, payload, &host_hdr, path) }
+    let body = if url.starts_with("https://") { post_https(url, token, payload)? }
+    else { post_http(token, payload, &host_hdr, path)? };
+    // Server酱 Turbo uses HTTP 200 with a JSON `code` field for logical errors.
+    if format == "serverchan" {
+        if let Some(v) = parse_json(&body) {
+            if let Some(code) = v.get("code").and_then(|x| x.as_i64()) {
+                if code != 0 {
+                    let msg = json_str(&v, "message");
+                    return Err(if msg.is_empty() { format!("Server酱 code={}", code) }
+                        else { format!("Server酱 code={}: {}", code, msg) });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn mark_result(st: &Arc<Mutex<AppState>>, ev: &EventRec, delivered: bool, error: &str, data_path: &str) {
@@ -581,7 +624,7 @@ pub(crate) fn deliver_events(st: Arc<Mutex<AppState>>, events: Vec<EventRec>, da
             let payload = build_payload(&cfg, &ev);
             let mut errs = Vec::new();
             for url in &cfg.webhooks {
-                if let Err(e) = post_webhook(url, &cfg.token, &payload) {
+                if let Err(e) = post_webhook(url, &cfg.token, &payload, &cfg.format) {
                     errs.push(format!("{} -> {}", url, e));
                 }
             }
@@ -674,11 +717,26 @@ mod tests {
         let p = build_payload(&cfg, &ev);
         assert!(p.contains("\"event\":\"unknown_online\""));
         assert!(p.contains("测试\\\"设备"));
-        assert!(parse_json(&p).is_some());
+        let pv = parse_json(&p).unwrap();
+        assert!(pv.get("title").and_then(|x| x.as_str()).unwrap().contains("陌生设备上线"));
+        assert!(pv.get("desp").and_then(|x| x.as_str()).unwrap().contains("测试\"设备"));
         let mut md = cfg.clone(); md.format = "markdown".to_string();
         assert!(parse_json(&build_payload(&md, &ev)).is_some());
         md.format = "wecom".to_string();
         assert!(parse_json(&build_payload(&md, &ev)).is_some());
+        md.format = "serverchan".to_string();
+        let sc = build_payload(&md, &ev);
+        let scv = parse_json(&sc).unwrap();
+        assert_eq!(scv.get("title").and_then(|x| x.as_str()),
+            Some("内网设备提醒 · 陌生设备上线"));
+        let desp = scv.get("desp").and_then(|x| x.as_str()).unwrap();
+        assert!(desp.starts_with("- 时间："));
+        assert!(desp.contains("测试\"设备"));
+        assert!(sc.contains("测试\\\"设备"));
+        assert!(scv.get("event").is_none());
+        let mut patch = JVal::Obj(BTreeMap::new());
+        if let JVal::Obj(ref mut m) = patch { m.insert("format".to_string(), JVal::Str("serverchan".to_string())); }
+        assert!(md.apply_patch(&patch).is_ok());
         assert!(validate_webhook_url("https://oapi.dingtalk.com/robot/send?access_token=abc").is_ok());
         assert!(validate_webhook_url("http://127.0.0.1:8080/hook").is_ok());
         assert!(validate_webhook_url("file:///etc/passwd").is_err());
