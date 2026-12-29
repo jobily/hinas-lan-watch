@@ -38,7 +38,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::config::{load_state, state_path_default, AppState, Config};
+use crate::config::{detect_default_subnet, load_state, load_subnet, state_path_default, AppState, Config};
 use crate::http::handle_client;
 use crate::scanner::run_scan;
 
@@ -48,7 +48,7 @@ type ScanTrigger = Arc<(Mutex<bool>, Condvar)>;
 fn parse_args() -> Config {
     let mut cfg = Config {
         port: 18090,
-        subnet: "192.168.1".to_string(),
+        subnet: String::new(),
         interval: 30,
         data: state_path_default(),
         title: "内网设备监控 · 比特米盒".to_string(),
@@ -68,15 +68,25 @@ fn parse_args() -> Config {
         }
         i += 2;
     }
+    if cfg.subnet.is_empty() {
+        #[cfg(windows)]
+        {
+            cfg.subnet = load_subnet(&cfg.data)
+                .or_else(detect_default_subnet)
+                .unwrap_or_else(|| "192.168.1".to_string());
+        }
+        #[cfg(not(windows))]
+        {
+            cfg.subnet = "192.168.1".to_string();
+        }
+    }
     cfg
 }
 
-fn spawn_scanner(st: SharedState, trigger: ScanTrigger, cfg: &Config) {
-    let subnet = cfg.subnet.clone();
-    let data_path = cfg.data.clone();
-    let interval = cfg.interval;
+fn spawn_scanner(st: SharedState, trigger: ScanTrigger, data_path: &str, interval: u64) {
+    let data_path = data_path.to_string();
     thread::spawn(move || loop {
-        run_scan(&st, &subnet, &data_path);
+        run_scan(&st, &data_path);
         let (lock, cvar) = &*trigger;
         let guard = lock.lock().unwrap();
         let _ = cvar.wait_timeout(guard, Duration::from_secs(interval)).unwrap();
@@ -85,17 +95,19 @@ fn spawn_scanner(st: SharedState, trigger: ScanTrigger, cfg: &Config) {
 
 fn main() {
     let cfg = Arc::new(parse_args());
+    let subnet_pinned = load_subnet(&cfg.data).is_some();
     let st: SharedState = Arc::new(Mutex::new(AppState {
         devices: load_state(&cfg.data),
         last_scan: 0,
         scanning: false,
         scan_count: 0,
         subnet: cfg.subnet.clone(),
+        subnet_pinned,
         interval: cfg.interval,
     }));
     let trigger: ScanTrigger = Arc::new((Mutex::new(false), Condvar::new()));
 
-    spawn_scanner(Arc::clone(&st), Arc::clone(&trigger), &cfg);
+    spawn_scanner(Arc::clone(&st), Arc::clone(&trigger), &cfg.data, cfg.interval);
 
     let addr = format!("0.0.0.0:{}", cfg.port);
     let listener = TcpListener::bind(&addr).expect("failed to bind listen address");

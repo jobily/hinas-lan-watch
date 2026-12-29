@@ -140,6 +140,34 @@ fn handle_devices_api(
             cvar.notify_all();
             http_response(stream, "200 OK", "application/json; charset=utf-8", b"{\"ok\":true}");
         }
+        ("POST", "/api/subnet") => {
+            let parsed = parse_json(body);
+            let subnet = parsed.as_ref().and_then(|v| v.get("subnet"))
+                .and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            if !valid_subnet(&subnet) {
+                http_response(stream, "400 Bad Request", "application/json; charset=utf-8",
+                    b"{\"ok\":false,\"error\":\"invalid subnet, expected a.b.c (e.g. 172.18.16)\"}");
+                return;
+            }
+            {
+                let mut g = st.lock().unwrap();
+                g.subnet = subnet.clone();
+                g.subnet_pinned = true;
+                let snapshot = g.to_json();
+                let tmp = format!("{}.tmp", cfg.data);
+                if fs::write(&tmp, snapshot.as_bytes()).is_ok() {
+                    let _ = fs::rename(&tmp, &cfg.data);
+                }
+            }
+            let (lock, cvar) = &**trigger;
+            {
+                let mut flag = lock.lock().unwrap();
+                *flag = true;
+                cvar.notify_all();
+            }
+            let resp = format!("{{\"ok\":true,\"subnet\":\"{}\"}}", json_esc(&subnet));
+            http_response(stream, "200 OK", "application/json; charset=utf-8", resp.as_bytes());
+        }
         _ => http_response(stream, "404 Not Found", "application/json; charset=utf-8",
             b"{\"ok\":false,\"error\":\"not found\"}"),
     }

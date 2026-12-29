@@ -167,21 +167,22 @@ pub(crate) fn local_net_info(subnet: &str) -> (Option<String>, Option<String>) {
     (local_ip, local_mac)
 }
 
-pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, subnet: &str, data_path: &str) {
-    {
+pub(crate) fn run_scan(st: &Arc<Mutex<AppState>>, data_path: &str) {
+    let subnet = {
         let mut g = st.lock().unwrap();
         if g.scanning { return; }
         g.scanning = true;
-    }
+        g.subnet.clone()
+    };
     let ips: Vec<String> = (1..=254u8).map(|i| format!("{}.{}", subnet, i)).collect();
     let ping_ok = parallel_filter(ips, 64, ping_ip);
-    let arp = read_arp(subnet);
+    let arp = read_arp(&subnet);
     let not_ping: Vec<String> = arp.keys().filter(|ip| !ping_ok.contains(*ip)).cloned().collect();
     let tcp_ok = parallel_filter(not_ping, 64, tcp_probe);
     let mut online_ips = ping_ok;
     online_ips.extend(tcp_ok);
 
-    let (self_ip, self_mac) = local_net_info(subnet);
+    let (self_ip, self_mac) = local_net_info(&subnet);
     if let Some(sip) = &self_ip { online_ips.insert(sip.clone()); }
 
     let mut found: HashMap<String, String> = HashMap::new();
