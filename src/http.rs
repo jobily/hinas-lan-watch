@@ -15,6 +15,7 @@ use crate::frp::handle_frp_api;
 #[cfg(windows)]
 use crate::frp_win::handle_frp_api_win;
 use crate::fs_browser::handle_fs_api;
+use crate::nav::handle_nav_api;
 use crate::sysmon::handle_sys_api;
 use crate::web_ui::INDEX_HTML;
 #[cfg(unix)]
@@ -267,6 +268,8 @@ pub(crate) fn handle_client(
         } else {
             handle_wg_api_win(&mut stream, method, path, &req.query, &req.body);
         }
+    } else if path.starts_with("/api/nav") {
+        handle_nav_api(&mut stream, method, path, &req.body, &req.headers, cfg);
     } else if path.starts_with("/api/alerts") {
         handle_alerts_api(&mut stream, method, path, &req.body, st, cfg);
     } else if path.starts_with("/api/sys/") {

@@ -441,7 +441,7 @@ pub(crate) fn sys_overview_json_uncached() -> String {
         let desc = if pos < t.len() { t[pos..].trim() } else { "" };
         let show = (active == "active" && sub != "dead") || active == "failed" || sub == "running";
         if show {
-            let priority = unit.starts_with("lan-watch") || unit.starts_with("frp") || unit.starts_with("wg-quick")
+            let priority = unit.starts_with("lan-watch") || unit.starts_with("homelab") || unit.starts_with("frp") || unit.starts_with("wg-quick")
                 || unit.starts_with("docker") || unit.starts_with("smbd") || unit.starts_with("verysync")
                 || unit.starts_with("sshd") || unit.starts_with("ssh.");
             s_items.push((!priority, unit.to_string(), active.to_string(), sub.to_string(), desc.to_string()));

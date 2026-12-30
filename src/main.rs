@@ -1,4 +1,4 @@
-//! lan_watch — zero-dependency LAN device monitor and NAS Web console.
+//! homelab — zero-dependency all-in-one home lab Web console (v2.0).
 //!
 //! Module layout:
 //! - `common`     : JSON/URL/HTML codecs, command runner and shared helpers
@@ -13,6 +13,7 @@
 //! - `fs_browser` : h5ai-style file browser, text editor and ZIP streaming
 //! - `sysmon`     : CPU / memory / disk / process / service telemetry
 //! - `web_ui`     : embedded single-page UI asset (`web/index.html`)
+//! - `nav`        : application navigation links and custom shortcuts
 
 mod common;
 mod config;
@@ -20,6 +21,7 @@ mod events;
 mod fs_browser;
 mod http;
 mod name_discovery;
+mod nav;
 mod net_detect;
 mod oui;
 mod oui_data;
@@ -62,7 +64,7 @@ fn parse_args() -> Config {
         subnet_manual: false,
         interval: 30,
         data: state_path_default(),
-        title: "内网设备监控 · 比特米盒".to_string(),
+        title: "homelab · 家庭实验室控制台".to_string(),
         fs_root: String::new(),
     };
     let args: Vec<String> = std::env::args().collect();
@@ -117,7 +119,7 @@ fn main() {
 
     let addr = format!("0.0.0.0:{}", cfg.port);
     let listener = TcpListener::bind(&addr).expect("failed to bind listen address");
-    println!("lan_watch listening on http://{} (subnet {}.0/24, interval {}s)", addr, cfg.subnet, cfg.interval);
+    println!("homelab 2.0 listening on http://{} (subnet {}.0/24, interval {}s)", addr, cfg.subnet, cfg.interval);
     for stream in listener.incoming() {
         if let Ok(stream) = stream {
             let st = Arc::clone(&st);

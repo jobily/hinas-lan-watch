@@ -517,7 +517,7 @@ fn post_http(token: &str, payload: &str, host: &str, path: &str) -> Result<Strin
     let token_hdr = if token.is_empty() { String::new() }
         else { format!("X-LanWatch-Token: {}\r\n", token) };
     let req = format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nUser-Agent: lan-watch/1.0\r\nAccept: application/json\r\n{}Connection: close\r\n\r\n{}",
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nUser-Agent: homelab/2.0\r\nAccept: application/json\r\n{}Connection: close\r\n\r\n{}",
         path, host, payload.len(), token_hdr, payload
     );
     stream.write_all(req.as_bytes()).map_err(|e| format!("发送失败: {}", e))?;
@@ -550,7 +550,7 @@ fn post_https(url: &str, token: &str, payload: &str) -> Result<String, String> {
     let bin = if cfg!(windows) { "curl.exe" } else { "curl" };
     let mut cmd = Command::new(bin);
     cmd.args(["-sS", "--connect-timeout", "5", "--max-time", "8", "-X", "POST",
-        "-H", "Content-Type: application/json", "-H", "User-Agent: lan-watch/1.0",
+        "-H", "Content-Type: application/json", "-H", "User-Agent: homelab/2.0",
         "-w", "\n%{http_code}", "--data-binary", "@-"])
         .arg(url)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
