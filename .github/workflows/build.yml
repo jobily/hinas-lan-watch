@@ -1,4 +1,4 @@
-name: build-lan_watch
+name: build-homelab
 
 on:
   push:
@@ -19,15 +19,15 @@ jobs:
           - arch: aarch64
             os: ubuntu-latest
             target: aarch64-unknown-linux-musl
-            output: lan_watch_aarch64
+            output: homelab_aarch64
           - arch: armv7
             os: ubuntu-latest
             target: armv7-unknown-linux-musleabihf
-            output: lan_watch_armv7
+            output: homelab_armv7
           - arch: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            output: lan_watch_windows_x64.exe
+            output: homelab_windows_x64.exe
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust target
@@ -72,25 +72,25 @@ jobs:
         run: |
           set -euxo pipefail
           ls -lh dist
-          file dist/lan_watch_aarch64 dist/lan_watch_armv7 dist/lan_watch_windows_x64.exe
-          test -s dist/lan_watch_aarch64
-          test -s dist/lan_watch_armv7
-          test -s dist/lan_watch_windows_x64.exe
+          file dist/homelab_aarch64 dist/homelab_armv7 dist/homelab_windows_x64.exe
+          test -s dist/homelab_aarch64
+          test -s dist/homelab_armv7
+          test -s dist/homelab_windows_x64.exe
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="v1.0-${SHORT_SHA}"
-          NOTES=$(printf 'Builds of lan_watch (commit %s):\n- lan_watch_aarch64: aarch64-unknown-linux-musl (HiNAS / 我家云)\n- lan_watch_armv7: armv7-unknown-linux-musleabihf (OneCloud / 玩客云 wanos)\n- lan_watch_windows_x64.exe: x86_64-pc-windows-msvc (Windows 10/11 桌面版，默认端口 18090)' "$SHORT_SHA")
+          TAG="v2.0-${SHORT_SHA}"
+          NOTES=$(printf 'homelab 2.0 构建产物（commit %s）：\n- homelab_aarch64: aarch64-unknown-linux-musl（比特米盒 HiNAS / 我家云）\n- homelab_armv7: armv7-unknown-linux-musleabihf（玩客云 wanos）\n- homelab_windows_x64.exe: x86_64-pc-windows-msvc（Windows 10/11 桌面版，默认端口 18090）\n\n2.0 变更：仓库与产物统一改名为 homelab；新增首位「导航」页签（威力同步 8886、frps管理 7500、Bt下载 9091、网页终端 7681，玩客云额外显示小雅 5678，支持自定义链接与图标、端口连通状态）。' "$SHORT_SHA")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/lan_watch_aarch64 dist/lan_watch_armv7 dist/lan_watch_windows_x64.exe \
+            gh release upload "$TAG" dist/homelab_aarch64 dist/homelab_armv7 dist/homelab_windows_x64.exe \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" dist/lan_watch_aarch64 dist/lan_watch_armv7 dist/lan_watch_windows_x64.exe \
+            gh release create "$TAG" dist/homelab_aarch64 dist/homelab_armv7 dist/homelab_windows_x64.exe \
               --repo "$GITHUB_REPOSITORY" \
-              --title "lan_watch $TAG" \
+              --title "homelab $TAG" \
               --notes "$NOTES" --latest
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest
