@@ -12,7 +12,7 @@ use crate::common::*;
 use crate::config::Config;
 
 const ICONS: &[&str] = &[
-    "sync", "frp", "bt", "terminal", "media", "globe", "folder", "star", "cloud", "link",
+    "sync", "frp", "bt", "terminal", "download", "photo", "media", "globe", "folder", "star", "cloud", "link",
 ];
 
 #[derive(Clone)]
@@ -20,30 +20,37 @@ pub(crate) struct NavLink {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) port: u16,
-    pub(crate) url: String, // empty for builtins -> derived from Host header + port
+    pub(crate) path: String, // builtin path suffix, e.g. "/ariang/" or "/?app=album"
+    pub(crate) url: String, // empty for builtins -> derived from Host header + port + path
     pub(crate) icon: String,
     pub(crate) desc: String,
     pub(crate) builtin: bool,
     pub(crate) wanos_only: bool,
+    pub(crate) hinas_only: bool,
 }
 
 fn builtin_links() -> Vec<NavLink> {
-    let defs: &[(&str, &str, u16, &str, &str, bool)] = &[
-        ("builtin:8886", "威力同步", 8886, "sync", "VerySync 威力同步 Web 管理", false),
-        ("builtin:7500", "frps管理", 7500, "frp", "FRP 服务端管理面板", false),
-        ("builtin:9091", "Bt下载", 9091, "bt", "Transmission BT 下载", false),
-        ("builtin:7681", "网页终端", 7681, "terminal", "ttyd 网页终端", false),
-        ("builtin:5678", "小雅", 5678, "media", "小雅影音资源", true),
+    let defs: &[(&str, &str, u16, &str, &str, &str, bool, bool)] = &[
+        ("builtin:8886", "威力同步", 8886, "", "sync", "VerySync 威力同步 Web 管理", false, false),
+        ("builtin:7500", "frps管理", 7500, "", "frp", "FRP 服务端管理面板", false, false),
+        ("builtin:9091", "Bt下载", 9091, "", "bt", "Transmission BT 下载", false, false),
+        ("builtin:7681", "网页终端", 7681, "", "terminal", "ttyd 网页终端", false, false),
+        ("builtin:ariang", "直链下载", 80, "/ariang/", "download", "AriaNg 直链下载", false, false),
+        ("builtin:8080", "相册", 8080, "", "photo", "HiNAS 相册（PiGallery 2）", false, true),
+        ("builtin:wanos_album", "相册", 80, "/?app=album", "photo", "玩客云相册", true, false),
+        ("builtin:5678", "小雅", 5678, "", "media", "小雅影音资源", true, false),
     ];
-    defs.iter().map(|(id, name, port, icon, desc, wanos_only)| NavLink {
+    defs.iter().map(|(id, name, port, path, icon, desc, wanos_only, hinas_only)| NavLink {
         id: (*id).to_string(),
         name: (*name).to_string(),
         port: *port,
+        path: (*path).to_string(),
         url: String::new(),
         icon: (*icon).to_string(),
         desc: (*desc).to_string(),
         builtin: true,
         wanos_only: *wanos_only,
+        hinas_only: *hinas_only,
     }).collect()
 }
 
@@ -67,7 +74,7 @@ fn load_custom(data_path: &str) -> Vec<NavLink> {
         let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("自定义链接").to_string();
         let icon = item.get("icon").and_then(|v| v.as_str()).unwrap_or("link").to_string();
         let desc = item.get("desc").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        out.push(NavLink { id, name, port: 0, url, icon, desc, builtin: false, wanos_only: false });
+        out.push(NavLink { id, name, port: 0, path: String::new(), url, icon, desc, builtin: false, wanos_only: false, hinas_only: false });
     }
     out
 }
@@ -113,7 +120,11 @@ fn host_for_url(host: &str) -> String {
 
 fn resolve_url(link: &NavLink, host: &str) -> String {
     if link.builtin {
-        format!("http://{}:{}", host_for_url(host), link.port)
+        if link.port == 80 {
+            format!("http://{}{}", host_for_url(host), link.path)
+        } else {
+            format!("http://{}:{}{}", host_for_url(host), link.port, link.path)
+        }
     } else {
         link.url.clone()
     }
@@ -192,7 +203,7 @@ pub(crate) fn handle_nav_api(
         || probe_addr("127.0.0.1", 5678);
 
     let mut links: Vec<NavLink> = builtin_links().into_iter()
-        .filter(|l| !l.wanos_only || is_wanos)
+        .filter(|l| (!l.wanos_only || is_wanos) && (!l.hinas_only || !is_wanos))
         .collect();
     links.extend(custom.iter().cloned());
 
@@ -232,7 +243,7 @@ pub(crate) fn handle_nav_api(
             let mut list = custom;
             let id = if path == "/api/nav/add" {
                 let id = format!("c_{}_{:x}", now_ts(), (now_ts() as u64).wrapping_mul(6364136223846793005) & 0xffff);
-                list.push(NavLink { id: id.clone(), name, port: 0, url, icon, desc, builtin: false, wanos_only: false });
+                list.push(NavLink { id: id.clone(), name, port: 0, path: String::new(), url, icon, desc, builtin: false, wanos_only: false, hinas_only: false });
                 id
             } else {
                 let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -285,11 +296,18 @@ mod tests {
     #[test]
     fn presets_and_host_resolution() {
         let links = builtin_links();
-        assert_eq!(links.len(), 5);
+        assert_eq!(links.len(), 8);
         let ports: Vec<u16> = links.iter().map(|l| l.port).collect();
-        assert_eq!(ports, vec![8886, 7500, 9091, 7681, 5678]);
-        assert!(links[4].wanos_only);
+        assert_eq!(ports, vec![8886, 7500, 9091, 7681, 80, 8080, 80, 5678]);
         assert_eq!(resolve_url(&links[0], "192.168.1.44"), "http://192.168.1.44:8886");
+        assert_eq!(links[4].name, "直链下载");
+        assert_eq!(resolve_url(&links[4], "192.168.1.44"), "http://192.168.1.44/ariang/");
+        assert_eq!(links[5].name, "相册");
+        assert!(links[5].hinas_only);
+        assert_eq!(resolve_url(&links[5], "192.168.1.200"), "http://192.168.1.200:8080");
+        assert!(links[6].wanos_only);
+        assert_eq!(resolve_url(&links[6], "192.168.1.44"), "http://192.168.1.44/?app=album");
+        assert!(links[7].wanos_only);
         assert_eq!(host_from_headers(&{
             let mut m = HashMap::new();
             m.insert("host".to_string(), "192.168.1.200:18090".to_string());

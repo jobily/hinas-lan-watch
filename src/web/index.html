@@ -203,6 +203,8 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
   <symbol id="ni-frp" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/><path d="M12 7h6M12 17h6"/></symbol>
   <symbol id="ni-bt" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></symbol>
   <symbol id="ni-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></symbol>
+  <symbol id="ni-download" viewBox="0 0 24 24"><path d="M12 3v11"/><path d="m8 10 4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="ni-photo" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 17 5-5 4 4 3-3 4 4"/></symbol>
   <symbol id="ni-media" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/></symbol>
   <symbol id="ni-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
   <symbol id="ni-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
@@ -2370,7 +2372,8 @@ document.addEventListener('keydown',e=>{
 <script>
 const NAV_COLORS={
   sync:['#eff6ff','#2563eb'], frp:['#f5f3ff','#7c3aed'], bt:['#ecfdf5','#059669'],
-  terminal:['#f1f5f9','#334155'], media:['#fff7ed','#ea580c'], globe:['#e0f2fe','#0284c7'],
+  terminal:['#f1f5f9','#334155'], download:['#ecfeff','#0891b2'], photo:['#fff1f2','#e11d48'],
+  media:['#fff7ed','#ea580c'], globe:['#e0f2fe','#0284c7'],
   folder:['#fefce8','#ca8a04'], star:['#fdf2f8','#db2777'], cloud:['#e0f2fe','#0369a1'], link:['#f1f5f9','#475569']
 };
 const NAV_ICONS=Object.keys(NAV_COLORS);
@@ -2393,7 +2396,7 @@ function navRender(){
   const el=document.getElementById('nav-grid');
   if(!NAV_LINKS.length){el.innerHTML='<div class="muted">暂无导航链接</div>';return}
   el.innerHTML=NAV_LINKS.map(l=>{
-    const port=l.port?`<span class="nav-port">:${l.port}</span>`:'';
+    const port=(l.port&&l.port!==80)?`<span class="nav-port">:${l.port}</span>`:'';
     const act=l.builtin?`<span class="nav-tag">内置</span>`:
       `<span class="nav-actions"><button type="button" title="编辑" onclick="event.preventDefault();event.stopPropagation();navOpenForm('${esc(l.id)}')">编辑</button><button type="button" class="nav-del" title="删除" onclick="event.preventDefault();event.stopPropagation();navDelete('${esc(l.id)}')">删除</button></span>`;
     return `<a class="nav-card" href="${esc(l.url)}" target="_blank" rel="noopener" title="${esc(l.url)}">`+
