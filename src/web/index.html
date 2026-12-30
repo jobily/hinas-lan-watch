@@ -307,7 +307,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
       <h3>Webhook 通知配置 <span id="al-state" class="pill">未启用</span></h3>
       <div class="frow"><label>启用提醒</label><span><input type="checkbox" id="al-enabled"> 开启变化事件检测与推送</span></div>
       <div class="frow"><label>Webhook 地址</label><textarea id="al-urls" rows="3" placeholder="每行一个地址，支持 http:// 与 https://（钉钉 / 飞书 / 企业微信机器人、Server酱 https://sctapi.ftqq.com/&lt;SendKey&gt;.send 等）" style="flex:1;min-width:220px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;font-size:12px;font-family:Consolas,monospace"></textarea></div>
-      <div class="frow"><label>消息格式</label><select id="al-format"><option value="json">通用 JSON</option><option value="markdown">钉钉 / 飞书 Markdown</option><option value="wecom">企业微信 Markdown</option><option value="serverchan">Server酱（微信推送 · title/desp）</option></select></div>
+      <div class="frow"><label>消息格式</label><select id="al-format"><option value="json">通用 JSON</option><option value="markdown">钉钉 / 飞书 Markdown</option><option value="wecom">企业微信 Markdown</option><option value="wecom_text">企业微信文本</option><option value="serverchan">Server酱（微信推送 · title/desp）</option></select></div>
       <div class="frow"><label>可选 Token</label><input type="text" id="al-token" placeholder="作为 X-LanWatch-Token 请求头发送（可选）"></div>
       <div class="frow"><label>去重窗口(秒)</label><input type="number" id="al-dedup" min="0" max="86400" value="600"><span class="muted">同设备同类型事件在该时间内只推送一次</span></div>
       <div class="frow" style="margin-bottom:0"><label style="width:auto">事件类型：</label>

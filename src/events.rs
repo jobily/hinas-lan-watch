@@ -27,7 +27,7 @@ pub(crate) struct AlertConfig {
     pub(crate) enabled: bool,
     pub(crate) webhooks: Vec<String>,
     pub(crate) token: String,
-    pub(crate) format: String, // "json" | "markdown" | "wecom" | "serverchan"
+    pub(crate) format: String, // "json" | "markdown" | "wecom" | "wecom_text" | "serverchan"
     pub(crate) unknown_online: bool,
     pub(crate) known_offline: bool,
     pub(crate) ip_change: bool,
@@ -79,8 +79,8 @@ impl AlertConfig {
         if let Some(x) = v.get("token").and_then(|x| x.as_str()) { self.token = x.trim().to_string(); }
         if let Some(x) = v.get("format").and_then(|x| x.as_str()) {
             let f = x.trim().to_lowercase();
-            if !matches!(f.as_str(), "json" | "markdown" | "wecom" | "serverchan") {
-                return Err("format 仅支持 json / markdown / wecom / serverchan".to_string());
+            if !matches!(f.as_str(), "json" | "markdown" | "wecom" | "wecom_text" | "serverchan") {
+                return Err("format 仅支持 json / markdown / wecom / wecom_text / serverchan".to_string());
             }
             self.format = f;
         }
@@ -114,7 +114,7 @@ impl AlertConfig {
         });
         c.token = json_str(v, "token");
         let fmt = json_str(v, "format").to_lowercase();
-        if matches!(fmt.as_str(), "json" | "markdown" | "wecom" | "serverchan") { c.format = fmt; }
+        if matches!(fmt.as_str(), "json" | "markdown" | "wecom" | "wecom_text" | "serverchan") { c.format = fmt; }
         if let Some(x) = v.get("unknown_online").and_then(|x| x.as_bool()) { c.unknown_online = x; }
         if let Some(x) = v.get("known_offline").and_then(|x| x.as_bool()) { c.known_offline = x; }
         if let Some(x) = v.get("ip_change").and_then(|x| x.as_bool()) { c.ip_change = x; }
@@ -458,6 +458,21 @@ pub(crate) fn build_payload(cfg: &AlertConfig, ev: &EventRec) -> String {
             "{{\"msgtype\":\"markdown\",\"markdown\":{{\"content\":\"{}\"}}}}",
             json_esc(&lines)
         ),
+        "wecom_text" => {
+            // 企业微信文本消息：纯文本，不带 Markdown 标记。
+            let plain = format!(
+                "【{}】\n时间：{}\n设备：{}\nIP：{}{}\nMAC：{}\n厂商：{}\n类型：{}\n详情：{}",
+                subject, time,
+                device_label(&ev.name, &ev.hostname, &ev.vendor, &ev.mac),
+                ev.ip,
+                if ev.old_ip.is_empty() { String::new() } else { format!("（原 {}）", ev.old_ip) },
+                ev.mac,
+                if ev.vendor.is_empty() { "未知".to_string() } else { ev.vendor.clone() },
+                if ev.device_type.is_empty() { "-" } else { &ev.device_type },
+                ev.message
+            );
+            format!("{{\"msgtype\":\"text\",\"text\":{{\"content\":\"{}\"}}}}", json_esc(&plain))
+        }
         "serverchan" => {
             // Server酱 Turbo: POST JSON {title, desp}; desp supports Markdown.
             // Drop the redundant first heading line since it is already in `title`.
@@ -580,14 +595,22 @@ pub(crate) fn post_webhook(url: &str, token: &str, payload: &str, format: &str) 
     let host_hdr = if port == 80 || port == 443 { host.to_string() } else { format!("{}:{}", host, port) };
     let body = if url.starts_with("https://") { post_https(url, token, payload)? }
     else { post_http(token, payload, &host_hdr, path)? };
-    // Server酱 Turbo uses HTTP 200 with a JSON `code` field for logical errors.
-    if format == "serverchan" {
-        if let Some(v) = parse_json(&body) {
+    // Some providers report logical errors with HTTP 200 plus a JSON status code.
+    if let Some(v) = parse_json(&body) {
+        if format == "serverchan" {
             if let Some(code) = v.get("code").and_then(|x| x.as_i64()) {
                 if code != 0 {
                     let msg = json_str(&v, "message");
                     return Err(if msg.is_empty() { format!("Server酱 code={}", code) }
                         else { format!("Server酱 code={}: {}", code, msg) });
+                }
+            }
+        } else if format == "wecom" || format == "wecom_text" {
+            if let Some(code) = v.get("errcode").and_then(|x| x.as_i64()) {
+                if code != 0 {
+                    let msg = json_str(&v, "errmsg");
+                    return Err(if msg.is_empty() { format!("企业微信 errcode={}", code) }
+                        else { format!("企业微信 errcode={}: {}", code, msg) });
                 }
             }
         }
@@ -724,6 +747,16 @@ mod tests {
         assert!(parse_json(&build_payload(&md, &ev)).is_some());
         md.format = "wecom".to_string();
         assert!(parse_json(&build_payload(&md, &ev)).is_some());
+        md.format = "wecom_text".to_string();
+        let wt = build_payload(&md, &ev);
+        let wtv = parse_json(&wt).unwrap();
+        assert_eq!(wtv.get("msgtype").and_then(|x| x.as_str()), Some("text"));
+        let content = wtv.get("text").and_then(|x| x.get("content")).and_then(|x| x.as_str()).unwrap();
+        assert!(content.starts_with("【内网设备提醒 · 陌生设备上线】"));
+        assert!(content.contains("时间："));
+        assert!(content.contains("测试\"设备"));
+        assert!(!content.contains("###"));
+        assert!(!content.contains("- 时间："));
         md.format = "serverchan".to_string();
         let sc = build_payload(&md, &ev);
         let scv = parse_json(&sc).unwrap();
@@ -736,6 +769,8 @@ mod tests {
         assert!(scv.get("event").is_none());
         let mut patch = JVal::Obj(BTreeMap::new());
         if let JVal::Obj(ref mut m) = patch { m.insert("format".to_string(), JVal::Str("serverchan".to_string())); }
+        assert!(md.apply_patch(&patch).is_ok());
+        if let JVal::Obj(ref mut m) = patch { m.insert("format".to_string(), JVal::Str("wecom_text".to_string())); }
         assert!(md.apply_patch(&patch).is_ok());
         assert!(validate_webhook_url("https://oapi.dingtalk.com/robot/send?access_token=abc").is_ok());
         assert!(validate_webhook_url("http://127.0.0.1:8080/hook").is_ok());
