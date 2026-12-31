@@ -15,8 +15,15 @@
 //! - `web_ui`     : embedded single-page UI asset (`web/index.html`)
 //! - `nav`        : application navigation links and custom shortcuts
 //! - `db`         : SQLite / MySQL / MariaDB connection console
+//! - `auth`       : login sessions (HMAC cookie) and bcrypt credentials
+//! - `crypto` / `bcrypt` / `blowfish_tables` : zero-dependency SHA-256/HMAC/
+//!   base64url and bcrypt (ported from pigallery2-rust)
 
+mod auth;
+mod bcrypt;
+mod blowfish_tables;
 mod common;
+mod crypto;
 mod config;
 mod db;
 mod events;
@@ -106,6 +113,8 @@ fn spawn_scanner(st: SharedState, trigger: ScanTrigger, data_path: &str, interva
 
 fn main() {
     let cfg = Arc::new(parse_args());
+    auth::init(&cfg.data);
+    auth::track_path(&cfg.data);
     let st: SharedState = Arc::new(Mutex::new(AppState {
         devices: load_state(&cfg.data),
         last_scan: 0,

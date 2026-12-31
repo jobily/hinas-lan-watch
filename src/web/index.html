@@ -196,8 +196,26 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     <span id="b-scan" class="badge">扫描状态</span>
     <span id="b-last" class="badge">最后扫描 -</span>
     <span id="b-alert" class="badge" style="cursor:pointer" title="查看变化事件与提醒" onclick="switchTab('alerts')">事件 0</span>
+    <span id="b-logout" class="badge" style="cursor:pointer;background:#fee2e2;color:#b91c1c" title="退出当前登录会话" onclick="doLogout()">退出</span>
   </div>
 </header>
+<script>
+// 全局 401 拦截：会话过期/未登录时统一跳转登录页
+(function(){
+  const _f=window.fetch.bind(window);
+  window.fetch=async function(...args){
+    const r=await _f(...args);
+    if(r&&r.status===401){
+      try{const j=await r.clone().json();if(j&&j.auth)location.href='/login';}catch(e){}
+    }
+    return r;
+  };
+})();
+async function doLogout(){
+  try{await fetch('/api/auth/logout',{method:'POST'});}catch(e){}
+  location.href='/login';
+}
+</script>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
   <symbol id="ni-sync" viewBox="0 0 24 24"><path d="M20 7a8 8 0 0 0-13.7-2.3L4 9"/><path d="M4 4v5h5"/><path d="M4 17a8 8 0 0 0 13.7 2.3L20 15"/><path d="M20 20v-5h-5"/></symbol>
   <symbol id="ni-frp" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/><path d="M12 7h6M12 17h6"/></symbol>
@@ -2570,7 +2588,7 @@ navLoad();
 setInterval(()=>{if(curTab==='nav'&&!document.hidden)navLoad()},30000);
 </script>
 <script>
-const dbState={id:'',db:'',table:'',page:0,pageSize:50,total:0,pks:[],conns:[],databases:[],tables:[],info:null};
+const dbState={id:'',db:'',table:'',page:0,pageSize:50,total:0,pks:[],conns:[],databases:[],tables:[],info:null,collapsed:false,showAllTables:false};
 function dbEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 function dbBanner(msg,kind){const b=document.getElementById('db-banner');b.className='fbanner '+(kind||'');b.style.display=msg?'block':'none';b.textContent=msg||''}
 function dbFormBanner(msg,kind){const b=document.getElementById('db-form-banner');b.className='fbanner '+(kind||'');b.style.display=msg?'block':'none';b.textContent=msg||''}
@@ -2614,11 +2632,15 @@ function dbRenderConns(){
       const sel=d.name===dbState.db;
       const canWrite=!c.readonly&&c.kind!=='sqlite';
       let s='<div class="fs-tree-item '+(sel?'active':'')+'" style="padding:4px 6px;font-size:12px">'
-        +'<span onclick="dbSwitchDb(\''+dbEsc(d.name)+'\')" style="flex:1;cursor:pointer;overflow:hidden;text-overflow:ellipsis" title="'+dbEsc(d.name)+' · '+d.tables+' 张表">▣ '+dbEsc(d.name)+' <span class="muted">('+d.tables+')</span></span>'
+        +'<span onclick="dbToggleDb(\''+dbEsc(d.name)+'\')" style="flex:1;cursor:pointer;overflow:hidden;text-overflow:ellipsis" title="'+dbEsc(d.name)+' · '+d.tables+' 张表'+(sel?(dbState.collapsed?' · 点击展开':' · 点击折叠'):'')+'">'+(sel?'<span class="muted">'+(dbState.collapsed?'▶':'▼')+'</span> ':'▣ ')+dbEsc(d.name)+' <span class="muted">('+d.tables+')</span></span>'
         +(canWrite?'<span class="muted" style="cursor:pointer;padding:0 4px" onclick="event.stopPropagation();dbDropDb(\''+dbEsc(d.name)+'\')" title="删除数据库">×</span>':'')
         +'</div>';
-      if(sel){
-        s+=dbState.tables.length?dbState.tables.map((t,idx)=>'<div class="fs-tree-item" style="padding:3px 6px 3px 18px;font-size:12px" onclick="dbBrowseTable('+idx+')" title="'+dbEsc(t.type)+' · '+(t.rows>=0?t.rows+' 行':'')+'">▤ '+dbEsc(t.name)+(t.rows>=0?' <span class="muted">('+t.rows+')</span>':'')+'</div>').join(''):'<div class="muted" style="font-size:11px;padding:3px 6px 3px 18px">没有表</div>';
+      if(sel&&!dbState.collapsed){
+        const show=dbState.showAllTables?dbState.tables:dbState.tables.slice(0,10);
+        s+=show.length?show.map((t,idx)=>'<div class="fs-tree-item" style="padding:3px 6px 3px 18px;font-size:12px" onclick="dbBrowseTable('+idx+')" title="'+dbEsc(t.type)+' · '+(t.rows>=0?t.rows+' 行':'')+'">▤ '+dbEsc(t.name)+(t.rows>=0?' <span class="muted">('+t.rows+')</span>':'')+'</div>').join(''):'<div class="muted" style="font-size:11px;padding:3px 6px 3px 18px">没有表</div>';
+        if(dbState.tables.length>10){
+          s+='<div class="fs-tree-item" style="padding:3px 6px 3px 18px;font-size:11px;color:#2563eb;cursor:pointer" onclick="dbState.showAllTables=!dbState.showAllTables;dbRenderConns()">'+(dbState.showAllTables?'只显示前 10 张表':'显示全部 '+dbState.tables.length+' 张表')+'</div>';
+        }
       }
       return s;
     }).join('');
@@ -2626,7 +2648,7 @@ function dbRenderConns(){
   }).join('');
 }
 async function dbSelect(id){
-  dbState.id=id;dbState.db='';dbState.databases=[];dbState.tables=[];
+  dbState.id=id;dbState.db='';dbState.databases=[];dbState.tables=[];dbState.collapsed=false;dbState.showAllTables=false;
   dbResetTable();dbRenderConns();
   document.getElementById('db-conn-actions').style.display='';
   document.getElementById('db-schema-box').style.display='none';
@@ -2646,8 +2668,12 @@ async function dbDatabases(){
   dbRenderConns();
   await dbTables();
 }
+function dbToggleDb(db){
+  if(db===dbState.db){dbState.collapsed=!dbState.collapsed;dbRenderConns();return}
+  dbSwitchDb(db);
+}
 async function dbSwitchDb(db){
-  dbState.db=db;dbState.tables=[];
+  dbState.db=db;dbState.tables=[];dbState.collapsed=false;dbState.showAllTables=false;
   dbResetTable();
   document.getElementById('db-schema-box').style.display='none';
   document.getElementById('db-result').innerHTML='';

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · __PAGE_TITLE__</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#1f2937;--muted:#6b7280;--line:#e5e7eb;--blue:#2563eb}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.login-card{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.08);padding:34px 30px;width:360px;max-width:100%}
+.logo{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:6px}
+.logo b{font-size:19px}
+.sub{text-align:center;color:var(--muted);font-size:12px;margin-bottom:22px}
+.frow{margin-bottom:12px}
+.frow label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.frow input{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:8px;font-size:14px;outline:none}
+.frow input:focus{border-color:var(--blue)}
+button{width:100%;padding:10px;border:0;border-radius:8px;background:var(--blue);color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+.banner{display:none;margin-bottom:12px;padding:8px 12px;border-radius:8px;font-size:12px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca}
+.banner.ok{background:#f0fdf4;color:#16a34a;border-color:#bbf7d0}
+.tip{margin-top:16px;text-align:center;color:var(--muted);font-size:11px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="login-card">
+  <div class="logo">🏠 <b>__PAGE_TITLE__</b></div>
+  <div class="sub">家庭实验室控制台 · 请登录后使用</div>
+  <div class="banner" id="banner"></div>
+  <div class="frow"><label>用户名</label><input id="user" autocomplete="username" autofocus></div>
+  <div class="frow"><label>密码</label><input id="pass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"></div>
+  <button id="btn" onclick="doLogin()">登 录</button>
+  <div class="tip">首次使用默认账号 admin / admin，登录后请尽快修改密码</div>
+</div>
+<script>
+async function doLogin(){
+  const u=document.getElementById('user').value.trim(), p=document.getElementById('pass').value;
+  const b=document.getElementById('banner'), btn=document.getElementById('btn');
+  b.style.display='none';
+  if(!u||!p){b.textContent='请输入用户名和密码';b.style.display='block';return}
+  btn.disabled=true;btn.textContent='登录中…';
+  try{
+    const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:u,password:p})});
+    const j=await r.json();
+    if(j.ok){location.href='/'}
+    else{b.textContent=j.error||'登录失败';b.style.display='block'}
+  }catch(e){b.textContent='网络错误：'+e;b.style.display='block'}
+  btn.disabled=false;btn.textContent='登 录';
+}
+</script>
+</body>
+</html>

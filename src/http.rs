@@ -7,6 +7,7 @@ use std::net::TcpStream;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use crate::auth;
 use crate::common::*;
 use crate::config::*;
 use crate::db::handle_db_api;
@@ -18,7 +19,7 @@ use crate::frp_win::handle_frp_api_win;
 use crate::fs_browser::handle_fs_api;
 use crate::nav::handle_nav_api;
 use crate::sysmon::handle_sys_api;
-use crate::web_ui::INDEX_HTML;
+use crate::web_ui::{INDEX_HTML, LOGIN_HTML};
 #[cfg(unix)]
 use crate::wireguard::handle_wg_api;
 #[cfg(windows)]
@@ -241,6 +242,81 @@ fn handle_alerts_api(
     }
 }
 
+/// HTTP response with additional raw headers (e.g. `Set-Cookie`).
+fn http_response_extra(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+    extra: &[(&str, String)],
+) {
+    let head = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}\r\n",
+        status,
+        content_type,
+        body.len(),
+        extra.iter().map(|(k, v)| format!("{}: {}\r\n", k, v)).collect::<String>()
+    );
+    let mut out = head.into_bytes();
+    out.extend_from_slice(body);
+    let _ = std::io::Write::write_all(stream, &out);
+}
+
+/// Login, logout and password-change endpoints (public namespace `/api/auth/`).
+fn handle_auth_api(
+    stream: &mut TcpStream,
+    method: &str,
+    path: &str,
+    body: &str,
+    cookie_header: &str,
+) {
+    const JSON: &str = "application/json; charset=utf-8";
+    match (method, path) {
+        ("POST", "/api/auth/login") => {
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("无效的 JSON")); return; }
+            };
+            let user = json_str(&v, "user");
+            let password = json_str(&v, "password");
+            match auth::verify_login(&user, &password) {
+                Some(name) => http_response_extra(stream, "200 OK", JSON,
+                    format!("{{\"ok\":true,\"user\":\"{}\"}}", json_esc(&name)).as_bytes(),
+                    &[("Set-Cookie", auth::cookie_for(&name))]),
+                None => http_response(stream, "401 Unauthorized", JSON,
+                    format!("{{\"ok\":false,\"error\":\"{}\"}}", json_esc("用户名或密码错误")).as_bytes()),
+            }
+        }
+        ("GET", "/api/auth/me") => {
+            match auth::current_user(cookie_header) {
+                Some(name) => api_json(stream, "200 OK",
+                    &format!("{{\"ok\":true,\"user\":\"{}\"}}", json_esc(&name))),
+                None => api_json(stream, "401 Unauthorized",
+                    &"{\"ok\":false,\"error\":\"未登录\",\"auth\":true}"),
+            }
+        }
+        ("POST", "/api/auth/logout") => {
+            http_response_extra(stream, "200 OK", JSON, b"{\"ok\":true}",
+                &[("Set-Cookie", auth::clear_cookie())]);
+        }
+        ("POST", "/api/auth/password") => {
+            let Some(user) = auth::current_user(cookie_header) else {
+                api_json(stream, "401 Unauthorized", &"{\"ok\":false,\"error\":\"未登录\",\"auth\":true}");
+                return;
+            };
+            let v = match parse_json(body) {
+                Some(v) => v,
+                None => { api_json(stream, "400 Bad Request", &j_err("无效的 JSON")); return; }
+            };
+            match auth::change_password(&user, &json_str(&v, "old"), &json_str(&v, "new")) {
+                Ok(()) => api_json(stream, "200 OK", &j_ok("密码已修改，请重新登录")),
+                Err(e) => api_json(stream, "200 OK", &j_err(&e)),
+            }
+        }
+        _ => api_json(stream, "404 Not Found", &j_err("not found")),
+    }
+}
+
 pub(crate) fn handle_client(
     mut stream: TcpStream,
     st: &Arc<Mutex<AppState>>,
@@ -254,6 +330,39 @@ pub(crate) fn handle_client(
     }
     let method = req.method.as_str();
     let path = req.path.as_str();
+    let cookie_header = req.headers.get("cookie").cloned().unwrap_or_default();
+    let auth_user = auth::current_user(&cookie_header);
+
+    // Auth namespace is public (login / logout / me / password change).
+    if path.starts_with("/api/auth/") {
+        handle_auth_api(&mut stream, method, path, &req.body, &cookie_header);
+        return;
+    }
+
+    // Pages: without a session only the login page is served.
+    if path == "/" || path == "/login" {
+        if path == "/login" && auth_user.is_some() {
+            http_response_extra(&mut stream, "302 Found", "text/plain; charset=utf-8",
+                b"redirecting", &[("Location", "/".to_string())]);
+            return;
+        }
+        if path == "/" && auth_user.is_some() {
+            let html = INDEX_HTML
+                .replace("__PAGE_TITLE__", &html_esc(&cfg.title))
+                .replace("__PLATFORM__", platform_name());
+            http_response(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
+            return;
+        }
+        let html = LOGIN_HTML.replace("__PAGE_TITLE__", &html_esc(&cfg.title));
+        http_response(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
+        return;
+    }
+
+    // Every other API requires a valid session (health probe stays public).
+    if path.starts_with("/api/") && path != "/api/health" && auth_user.is_none() {
+        api_json(&mut stream, "401 Unauthorized", &"{\"ok\":false,\"error\":\"未登录\",\"auth\":true}");
+        return;
+    }
 
     // Feature-module routers (each owns its own /api/<feature>/ namespace)
     if path.starts_with("/api/frp/") || path.starts_with("/api/wg/") {
