@@ -92,6 +92,23 @@ fn find_conn(cfg: &Config, id: &str) -> Option<DbConn> {
     load_conns(cfg).into_iter().find(|c| c.id == id)
 }
 
+/// Session-level database selection without mutating the saved connection config.
+fn with_database(c: &DbConn, database: &str) -> DbConn {
+    let mut out = c.clone();
+    if !database.trim().is_empty() { out.database = database.trim().to_string(); }
+    out
+}
+
+fn valid_db_name(name: &str) -> Result<String, String> {
+    let s = name.trim();
+    if s.is_empty() { return Err("数据库名称不能为空".into()); }
+    if s.len() > 64 { return Err("数据库名称过长".into()); }
+    if !s.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '$') {
+        return Err("数据库名称只能包含字母、数字、下划线、短横线和 $".into());
+    }
+    Ok(s.to_string())
+}
+
 // ---------------- Low-level drivers ----------------
 
 fn sqlite_open(c: &DbConn) -> Result<SqliteConn, String> {
@@ -259,6 +276,79 @@ fn exec_sql(c: &DbConn, sql: &str) -> Result<ResultSet, String> {
     }
 }
 
+fn databases_json(c: &DbConn) -> Result<String, String> {
+    let mut out: Vec<String> = Vec::new();
+    match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            let name = std::path::Path::new(&c.path)
+                .file_name().map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "main".into());
+            let tables: i64 = conn.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'",
+                [], |r| r.get(0)).unwrap_or(0);
+            let size: i64 = fs::metadata(&c.path).map(|m| m.len() as i64).unwrap_or(0);
+            out.push(format!(
+                "{{\"name\":{},\"tables\":{},\"size\":{},\"current\":true}}",
+                jstr(&name), tables, size));
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            let names: Vec<String> = conn.query_map("SHOW DATABASES", |n: String| n)
+                .map_err(|e| e.to_string())?;
+            let stats: Vec<(String, i64, i64)> = conn.query_map(
+                "SELECT table_schema, COUNT(*), IFNULL(SUM(data_length+index_length),0) \
+                 FROM information_schema.tables GROUP BY table_schema",
+                |(s, n, sz)| (s, n, sz)).unwrap_or_default();
+            for name in names {
+                let (tables, size) = stats.iter()
+                    .find(|(s, _, _)| s == &name)
+                    .map(|(_, n, sz)| (*n, *sz))
+                    .unwrap_or((0, 0));
+                let current = !c.database.is_empty() && c.database == name;
+                out.push(format!(
+                    "{{\"name\":{},\"tables\":{},\"size\":{},\"current\":{}}}",
+                    jstr(&name), tables, size, current));
+            }
+        }
+        _ => return Err("不支持的数据库类型".into()),
+    }
+    Ok(format!("{{\"ok\":true,\"databases\":[{}]}}", out.join(",")))
+}
+
+fn create_database(c: &DbConn, name: &str) -> Result<String, String> {
+    if c.readonly { return Err("只读连接不允许创建数据库".into()); }
+    let name = valid_db_name(name)?;
+    match c.kind.as_str() {
+        "sqlite" => Err("SQLite 是单文件数据库，请在连接中指定新的数据库文件路径".into()),
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            let sql = format!("CREATE DATABASE {}", sql_ident(&name, '`'));
+            conn.query_drop(&sql).map_err(|e| e.to_string())?;
+            Ok(format!("数据库 {} 已创建", name))
+        }
+        _ => Err("不支持的数据库类型".into()),
+    }
+}
+
+fn drop_database(c: &DbConn, name: &str) -> Result<String, String> {
+    if c.readonly { return Err("只读连接不允许删除数据库".into()); }
+    let name = valid_db_name(name)?;
+    if matches!(name.to_ascii_lowercase().as_str(), "information_schema" | "mysql" | "performance_schema" | "sys") {
+        return Err("不允许删除系统数据库".into());
+    }
+    match c.kind.as_str() {
+        "sqlite" => Err("SQLite 是单文件数据库，请在文件管理中删除数据库文件".into()),
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            let sql = format!("DROP DATABASE {}", sql_ident(&name, '`'));
+            conn.query_drop(&sql).map_err(|e| e.to_string())?;
+            Ok(format!("数据库 {} 已删除", name))
+        }
+        _ => Err("不支持的数据库类型".into()),
+    }
+}
+
 fn tables_json(c: &DbConn) -> Result<String, String> {
     let mut databases: Vec<String> = Vec::new();
     let mut tables: Vec<String> = Vec::new();
@@ -416,28 +506,63 @@ pub(crate) fn handle_db_api(
                 None => api_json(stream, "400 Bad Request", &j_err("缺少连接配置")),
             }
         }
-        ("GET", "/api/db/tables") => {
+        ("GET", "/api/db/databases") => {
             match find_conn(cfg, &fs_query_get(query, "id")) {
-                Some(c) => match tables_json(&c) {
+                Some(c) => match databases_json(&c) {
                     Ok(j) => api_json(stream, "200 OK", &j),
                     Err(e) => api_json(stream, "200 OK", &j_err(&e)),
                 },
                 None => api_json(stream, "404 Not Found", &j_err("连接不存在")),
             }
         }
-        ("GET", "/api/db/schema") => {
-            match find_conn(cfg, &fs_query_get(query, "id")) {
-                Some(c) => match schema_json(&c, &fs_query_get(query, "table"), &fs_query_get(query, "schema")) {
-                    Ok(j) => api_json(stream, "200 OK", &j),
+        ("POST", "/api/db/database/create") => {
+            let v = match parse_json(body) { Some(v) => v, None => { api_json(stream, "400 Bad Request", &j_err("无效的 JSON")); return; } };
+            match find_conn(cfg, &json_str(&v, "id")) {
+                Some(c) => match create_database(&c, &json_str(&v, "name")) {
+                    Ok(msg) => api_json(stream, "200 OK", &j_ok(&msg)),
                     Err(e) => api_json(stream, "200 OK", &j_err(&e)),
                 },
+                None => api_json(stream, "404 Not Found", &j_err("连接不存在")),
+            }
+        }
+        ("POST", "/api/db/database/drop") => {
+            let v = match parse_json(body) { Some(v) => v, None => { api_json(stream, "400 Bad Request", &j_err("无效的 JSON")); return; } };
+            match find_conn(cfg, &json_str(&v, "id")) {
+                Some(c) => match drop_database(&c, &json_str(&v, "name")) {
+                    Ok(msg) => api_json(stream, "200 OK", &j_ok(&msg)),
+                    Err(e) => api_json(stream, "200 OK", &j_err(&e)),
+                },
+                None => api_json(stream, "404 Not Found", &j_err("连接不存在")),
+            }
+        }
+        ("GET", "/api/db/tables") => {
+            match find_conn(cfg, &fs_query_get(query, "id")) {
+                Some(c) => {
+                    let c = with_database(&c, &fs_query_get(query, "database"));
+                    match tables_json(&c) {
+                        Ok(j) => api_json(stream, "200 OK", &j),
+                        Err(e) => api_json(stream, "200 OK", &j_err(&e)),
+                    }
+                }
+                None => api_json(stream, "404 Not Found", &j_err("连接不存在")),
+            }
+        }
+        ("GET", "/api/db/schema") => {
+            match find_conn(cfg, &fs_query_get(query, "id")) {
+                Some(c) => {
+                    let c = with_database(&c, &fs_query_get(query, "database"));
+                    match schema_json(&c, &fs_query_get(query, "table"), &fs_query_get(query, "schema")) {
+                        Ok(j) => api_json(stream, "200 OK", &j),
+                        Err(e) => api_json(stream, "200 OK", &j_err(&e)),
+                    }
+                }
                 None => api_json(stream, "404 Not Found", &j_err("连接不存在")),
             }
         }
         ("POST", "/api/db/query") => {
             let v = match parse_json(body) { Some(v) => v, None => { api_json(stream, "400 Bad Request", &j_err("无效的 JSON")); return; } };
             let c = match find_conn(cfg, &json_str(&v, "id")) {
-                Some(c) => c,
+                Some(c) => with_database(&c, &json_str(&v, "database")),
                 None => { api_json(stream, "404 Not Found", &j_err("连接不存在")); return; }
             };
             match exec_sql(&c, &json_str(&v, "sql")) {
@@ -482,6 +607,23 @@ mod tests {
     }
 
     #[test]
+    fn database_level_helpers() {
+        assert_eq!(valid_db_name("lychee_2026").unwrap(), "lychee_2026");
+        assert!(valid_db_name("a; DROP DATABASE x").is_err());
+        assert!(valid_db_name("").is_err());
+        let base = DbConn {
+            id: "t".into(), name: "t".into(), kind: "sqlite".into(),
+            host: String::new(), port: 0, user: String::new(), password: String::new(),
+            database: String::new(), path: "/tmp/sqlite.db".into(), readonly: true,
+        };
+        let switched = with_database(&base, "other");
+        assert_eq!(switched.database, "other");
+        assert_eq!(base.database, "");
+        assert!(create_database(&base, "newdb").is_err());
+        assert!(drop_database(&base, "newdb").is_err());
+    }
+
+    #[test]
     fn sqlite_end_to_end() {
         let p = std::env::temp_dir().join(format!("homelab_db_test_{}.db", now_ts()));
         let c = DbConn {
@@ -497,6 +639,8 @@ mod tests {
         assert_eq!(rs.rows, vec![vec!["1", "hello"]]);
         let tj = tables_json(&c).unwrap();
         assert!(tj.contains("items"));
+        let dj = databases_json(&c).unwrap();
+        assert!(dj.contains("\"tables\":1") && dj.contains("\"current\":true"));
         let sj = schema_json(&c, "items", "").unwrap();
         assert!(sj.contains("\"pk\":true"));
         let _ = fs::remove_file(&p);

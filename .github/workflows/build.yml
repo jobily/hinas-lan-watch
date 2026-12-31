@@ -141,8 +141,8 @@ jobs:
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="v2.1-${SHORT_SHA}"
-          NOTES=$(printf 'homelab 2.1 构建产物（commit %%s）：\n- homelab_aarch64: aarch64-unknown-linux-musl（比特米盒 HiNAS / 我家云）\n- homelab_armv7: armv7-unknown-linux-musleabihf（玩客云 wanos）\n- homelab_windows_x64.exe: x86_64-pc-windows-msvc（Windows 10/11 桌面版，默认端口 18090）\n\n2.1 变更：新增「数据库」页签，使用 Rust（rusqlite bundled + mysql crate，参考 rdbface / sql-web 与 MariaDB 官方 Rust 连接器指南）实现 SQLite / MySQL / MariaDB 连接管理、测试连接、表与结构浏览、单条 SQL 查询（默认只读保护，最多返回 500 行）；连接配置保存于 homelab 数据目录。' "$SHORT_SHA")
+          TAG="v2.2-${SHORT_SHA}"
+          NOTES=$(printf 'homelab 2.2 构建产物（commit %%s）：\n- homelab_aarch64: aarch64-unknown-linux-musl（比特米盒 HiNAS / 我家云）\n- homelab_armv7: armv7-unknown-linux-musleabihf（玩客云 wanos）\n- homelab_windows_x64.exe: x86_64-pc-windows-msvc（Windows 10/11 桌面版，默认端口 18090）\n\n2.2 变更：数据库页签升级为 phpMyAdmin 风格的「连接 › 数据库 › 表」树形导航；显示数据库名称、表数量与大小；支持会话级切换数据库（不修改已保存连接配置）、新建/删除数据库（默认只读保护，禁止删系统库）、SQL 查询与表结构浏览针对当前选中库执行。\n\n2.1 变更：新增「数据库」页签，Rust（rusqlite bundled + mysql crate）实现 SQLite / MySQL / MariaDB 连接管理、测试连接、表与结构浏览、单条 SQL 查询（默认只读保护，最多返回 500 行）。' "$SHORT_SHA")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/homelab_aarch64 dist/homelab_armv7 dist/homelab_windows_x64.exe \
               --repo "$GITHUB_REPOSITORY" --clobber
