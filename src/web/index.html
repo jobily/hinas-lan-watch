@@ -220,6 +220,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
   <button type="button" class="tab" id="tab-btn-frp" onclick="switchTab('frp')">FRP 配置</button>
   <button type="button" class="tab" id="tab-btn-wg" onclick="switchTab('wg')">WireGuard</button>
   <button type="button" class="tab" id="tab-btn-fs" onclick="switchTab('fs')">文件浏览</button>
+  <button type="button" class="tab" id="tab-btn-db" onclick="switchTab('db')">数据库</button>
 </nav>
 <main id="view-nav">
   <div class="toolbar">
@@ -905,6 +906,73 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     </div>
   </div>
 </div>
+<main id="view-db" style="display:none">
+  <div class="fbanner" id="db-banner"></div>
+  <div class="fs-layout" style="grid-template-columns:250px 1fr">
+    <div class="fs-sidebar">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+        <b style="font-size:13px">数据库连接</b>
+        <button class="small" onclick="dbOpenForm()">+ 新建</button>
+      </div>
+      <div id="db-conn-list"></div>
+      <div class="muted" style="margin-top:12px;font-size:11px;line-height:1.6" id="db-driver-info"></div>
+    </div>
+    <div class="fs-main">
+      <div class="fs-crumb" id="db-crumb">
+        <span class="muted">请选择左侧连接，或新建 SQLite / MySQL / MariaDB 连接</span>
+        <span style="flex:1"></span>
+        <span id="db-conn-actions" style="display:none">
+          <button class="secondary small" onclick="dbTables()">刷新表</button>
+          <button class="secondary small" onclick="dbTestSaved()">测试</button>
+          <button class="secondary small" onclick="dbOpenForm(dbState.id)">编辑</button>
+          <button class="small danger-btn" onclick="dbDelete()">删除</button>
+        </span>
+      </div>
+      <div style="padding:12px 14px">
+        <div id="db-schema-box" style="display:none;margin-bottom:12px"></div>
+        <div class="frow" style="margin-bottom:8px">
+          <textarea id="db-sql" class="code" style="min-height:110px" spellcheck="false" placeholder="输入单条 SQL，例如 SELECT * FROM table LIMIT 100"></textarea>
+        </div>
+        <div class="frow" style="justify-content:flex-start;margin-bottom:10px">
+          <button class="small" onclick="dbRun()">执行 SQL</button>
+          <button class="secondary small" onclick="dbClear()">清空结果</button>
+          <span class="muted" id="db-result-info"></span>
+        </div>
+        <div class="table-wrap" id="db-result" style="max-height:52vh;overflow:auto"></div>
+      </div>
+    </div>
+  </div>
+</main>
+<div id="db-form-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)dbCloseForm()">
+  <div class="fs-modal-box" style="max-width:540px">
+    <div class="fs-modal-head">
+      <span id="db-form-title">新建数据库连接</span>
+      <span><button class="secondary small" onclick="dbCloseForm()">取消</button></span>
+    </div>
+    <div class="fs-modal-body" style="display:block;padding:16px">
+      <div class="frow"><label>名称</label><input id="db-f-name" placeholder="例如 hinas MariaDB"></div>
+      <div class="frow"><label>类型</label><select id="db-f-kind" onchange="dbKindChange()">
+        <option value="sqlite">SQLite</option><option value="mysql">MySQL</option><option value="mariadb">MariaDB</option>
+      </select></div>
+      <div id="db-f-sqlite" style="display:none">
+        <div class="frow"><label>数据库文件</label><input id="db-f-path" placeholder="/mnt/sdb1/pigallery2/db/sqlite.db"></div>
+      </div>
+      <div id="db-f-net">
+        <div class="frow"><label>主机</label><input id="db-f-host" placeholder="127.0.0.1"></div>
+        <div class="frow"><label>端口</label><input id="db-f-port" value="3306" type="number"></div>
+        <div class="frow"><label>用户名</label><input id="db-f-user" placeholder="root"></div>
+        <div class="frow"><label>密码</label><input id="db-f-pass" type="password" placeholder="编辑时留空表示沿用原密码"></div>
+        <div class="frow"><label>数据库</label><input id="db-f-database" placeholder="可留空"></div>
+      </div>
+      <div class="frow"><label>只读保护</label><label style="width:auto;font-size:13px"><input type="checkbox" id="db-f-readonly" checked> 仅允许 SELECT / SHOW / PRAGMA 等查询</label></div>
+      <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end">
+        <button class="secondary small" onclick="dbTestForm()">测试连接</button>
+        <button class="small" onclick="dbSave()">保存</button>
+      </div>
+      <div class="fbanner" id="db-form-banner" style="margin-top:10px"></div>
+    </div>
+  </div>
+</div>
 <div id="fs-rename-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseDialog('fs-rename-modal')">
   <div class="fs-dialog">
     <h3>重命名</h3>
@@ -1172,6 +1240,7 @@ function switchTab(t){
   document.getElementById('view-wg').style.display=(t==='wg'&&!IS_WIN)?'':'none';
   document.getElementById('view-wg-win').style.display=(t==='wg'&&IS_WIN)?'':'none';
   document.getElementById('view-fs').style.display=t==='fs'?'':'none';
+  document.getElementById('view-db').style.display=t==='db'?'':'none';
   document.getElementById('tab-btn-nav').className='tab'+(t==='nav'?' active':'');
   document.getElementById('tab-btn-sys').className='tab'+(t==='sys'?' active':'');
   document.getElementById('tab-btn-dev').className='tab'+(t==='dev'?' active':'');
@@ -1179,12 +1248,14 @@ function switchTab(t){
   document.getElementById('tab-btn-frp').className='tab'+(t==='frp'?' active':'');
   document.getElementById('tab-btn-wg').className='tab'+(t==='wg'?' active':'');
   document.getElementById('tab-btn-fs').className='tab'+(t==='fs'?' active':'');
+  document.getElementById('tab-btn-db').className='tab'+(t==='db'?' active':'');
   if(t==='nav'){navLoad()}
   if(t==='sys'){sysLoad(false)}
   if(t==='alerts'){alertsLoad()}
   if(t==='frp'){frpReloadOverview();frpLoadStatus(true)}
   if(t==='wg'){if(IS_WIN)wgwLoad();else wgLoad(true)}
   if(t==='fs'){fsInit()}
+  if(t==='db'){dbLoad()}
 }
 function switchFrpSub(s){
   for(const k of ['ov','srv','cli']){
@@ -2449,5 +2520,134 @@ async function navDelete(id){
 navLoad();
 setInterval(()=>{if(curTab==='nav'&&!document.hidden)navLoad()},30000);
 </script>
+<script>
+const dbState={id:'',conns:[],tables:[],info:null};
+function dbEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function dbBanner(msg,kind){const b=document.getElementById('db-banner');b.className='fbanner '+(kind||'');b.style.display=msg?'block':'none';b.textContent=msg||''}
+function dbFormBanner(msg,kind){const b=document.getElementById('db-form-banner');b.className='fbanner '+(kind||'');b.style.display=msg?'block':'none';b.textContent=msg||''}
+async function dbApi(url,method,payload){
+  const o={method:method||'GET',headers:{'Content-Type':'application/json'}};
+  if(payload!==undefined)o.body=JSON.stringify(payload);
+  const r=await fetch(url,o);
+  return await r.json();
+}
+async function dbLoad(){
+  const [c,i]=await Promise.all([dbApi('/api/db/connections'),dbApi('/api/db/info')]);
+  if(!c.ok){dbBanner(c.error||'加载连接失败','err');return}
+  dbState.conns=c.connections||[];dbState.info=i;
+  document.getElementById('db-driver-info').textContent='驱动：SQLite '+i.sqlite+' · MySQL '+i.mysql+' · 单次最多 '+i.max_rows+' 行；配置保存于 homelab 数据目录';
+  dbRenderConns();
+  if(dbState.id&&!dbState.conns.some(x=>x.id===dbState.id))dbState.id='';
+  if(dbState.id){await dbSelect(dbState.id)}
+  else{
+    document.getElementById('db-conn-actions').style.display='none';
+    document.getElementById('db-crumb').innerHTML='<span class="muted">请选择左侧连接，或新建 SQLite / MySQL / MariaDB 连接</span>';
+    document.getElementById('db-schema-box').style.display='none';
+  }
+}
+function dbRenderConns(){
+  const box=document.getElementById('db-conn-list');
+  if(!dbState.conns.length){box.innerHTML='<div class="muted" style="font-size:12px;padding:6px">暂无连接</div>';return}
+  box.innerHTML=dbState.conns.map(c=>{
+    const ic=c.kind==='sqlite'?'▤':'◈';
+    const ro=c.readonly?'<span class="tag">只读</span>':'';
+    return '<div class="fs-tree-item '+(c.id===dbState.id?'active':'')+'" onclick="dbSelect(\''+dbEsc(c.id)+'\')"><span>'+ic+'</span><span style="overflow:hidden;text-overflow:ellipsis">'+dbEsc(c.name)+' '+ro+'</span></div>';
+  }).join('');
+}
+async function dbSelect(id){
+  dbState.id=id;dbRenderConns();document.getElementById('db-conn-actions').style.display='';dbBanner('');
+  await dbTables();
+}
+async function dbTables(){
+  const c=dbState.conns.find(x=>x.id===dbState.id);if(!c)return;
+  document.getElementById('db-crumb').innerHTML='<b>'+dbEsc(c.name)+'</b><span class="tag">'+dbEsc(c.kind.toUpperCase())+'</span>'+(c.readonly?'<span class="tag">只读</span>':'');
+  const j=await dbApi('/api/db/tables?id='+encodeURIComponent(c.id));
+  if(!j.ok){dbBanner(j.error||'读取表失败','err');return}
+  dbState.tables=j.tables||[];const dbs=j.databases||[];
+  let html='';
+  if(dbs.length){html+='<div class="frow" style="margin-bottom:8px"><label style="width:auto">数据库</label><select id="db-db-sel" onchange="dbSwitchDb(this.value)" style="max-width:260px">'+dbs.map(d=>'<option value="'+dbEsc(d)+'" '+(d===c.database?'selected':'')+'>'+dbEsc(d)+'</option>').join('')+'</select></div>'}
+  html+='<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">'+(dbState.tables.length?dbState.tables.map((t,idx)=>'<button class="secondary small" onclick="dbBrowseTable('+idx+')" title="'+dbEsc(t.type)+' · '+(t.rows>=0?t.rows+' 行':'')+'">'+dbEsc(t.name)+(t.rows>=0?' ('+t.rows+')':'')+'</button>').join(''):'<span class="muted">没有表</span>')+'</div><div id="db-schema-detail"></div>';
+  document.getElementById('db-schema-box').style.display='';
+  document.getElementById('db-schema-box').innerHTML=html;
+}
+async function dbBrowseTable(idx){
+  const t=dbState.tables[idx];const c=dbState.conns.find(x=>x.id===dbState.id);if(!t||!c)return;
+  const q=c.kind==='sqlite'?'"'+t.name.replace(/"/g,'""')+'"':'`'+t.name.replace(/`/g,'``')+'`';
+  document.getElementById('db-sql').value='SELECT * FROM '+q+' LIMIT 100';
+  const su='/api/db/schema?id='+encodeURIComponent(c.id)+'&table='+encodeURIComponent(t.name)+'&schema='+encodeURIComponent(t.schema||'');
+  const j=await dbApi(su);
+  const box=document.getElementById('db-schema-detail');
+  if(box){
+    box.innerHTML=(j.ok&&j.columns&&j.columns.length)?'<details class="rawbox"><summary>表结构：'+dbEsc(t.name)+'</summary><div class="table-wrap"><table class="stable"><thead><tr><th>列</th><th>类型</th><th>可空</th><th>主键</th><th>默认值</th></tr></thead><tbody>'+j.columns.map(x=>'<tr><td>'+dbEsc(x.name)+'</td><td>'+dbEsc(x.type)+'</td><td>'+(x.nullable?'是':'否')+'</td><td>'+(x.pk?'✓':'')+'</td><td>'+dbEsc(x.default)+'</td></tr>').join('')+'</tbody></table></div></details>':'';
+  }
+  await dbRun();
+}
+async function dbRun(){
+  const sql=document.getElementById('db-sql').value;
+  const j=await dbApi('/api/db/query','POST',{id:dbState.id,sql:sql});
+  const info=document.getElementById('db-result-info'),res=document.getElementById('db-result');
+  if(!j.ok){dbBanner(j.error||'执行失败','err');info.textContent='';return}
+  dbBanner('');
+  if(!j.columns||!j.columns.length){info.textContent='影响 '+j.rows_affected+' 行 · '+j.elapsed_ms+'ms';res.innerHTML='';toast('执行成功');return}
+  info.textContent=j.rows.length+' 行 · '+j.elapsed_ms+'ms'+(j.truncated?'（已截断至 '+j.rows.length+' 行）':'');
+  let h='<table class="ftable"><thead><tr>'+j.columns.map(c=>'<th>'+dbEsc(c)+'</th>').join('')+'</tr></thead><tbody>';
+  h+=j.rows.map(r=>'<tr>'+r.map(v=>'<td title="'+dbEsc(v)+'">'+(v.length>120?dbEsc(v.slice(0,120))+'…':dbEsc(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+  res.innerHTML=h;
+}
+function dbClear(){document.getElementById('db-sql').value='';document.getElementById('db-result').innerHTML='';document.getElementById('db-result-info').textContent='';dbBanner('')}
+async function dbSwitchDb(db){
+  const c=dbState.conns.find(x=>x.id===dbState.id);if(!c)return;
+  c.database=db;
+  await dbApi('/api/db/connections','POST',{id:c.id,name:c.name,kind:c.kind,host:c.host,port:c.port,user:c.user,password:'',database:c.database,path:c.path,readonly:c.readonly});
+  await dbLoad();
+}
+async function dbTestSaved(){
+  const j=await dbApi('/api/db/test','POST',{id:dbState.id});
+  dbBanner(j.ok?j.message:(j.error||'连接失败'),j.ok?'ok':'err');
+}
+function dbKindChange(){
+  const k=gv('db-f-kind');
+  document.getElementById('db-f-sqlite').style.display=k==='sqlite'?'':'none';
+  document.getElementById('db-f-net').style.display=k==='sqlite'?'none':'';
+  if(k!=='sqlite'&&gv('db-f-port')==='3306'&&k==='mariadb')sv('db-f-port','3306');
+}
+function dbOpenForm(id){
+  const c=dbState.conns.find(x=>x.id===id);
+  dbState.editId=c?c.id:'';
+  dbFormBanner('');
+  document.getElementById('db-form-title').textContent=c?'编辑连接':'新建数据库连接';
+  sv('db-f-name',c?c.name:'');sv('db-f-kind',c?c.kind:'sqlite');
+  sv('db-f-path',c?c.path:'');sv('db-f-host',c?c.host:'127.0.0.1');
+  sv('db-f-port',c?(c.port||3306):3306);sv('db-f-user',c?c.user:'root');
+  sv('db-f-pass','');sv('db-f-database',c?c.database:'');
+  document.getElementById('db-f-readonly').checked=c?c.readonly:true;
+  dbKindChange();
+  document.getElementById('db-form-modal').style.display='flex';
+}
+function dbCloseForm(){document.getElementById('db-form-modal').style.display='none'}
+function dbFormPayload(){
+  const kind=gv('db-f-kind');
+  return {id:dbState.editId||'',name:gv('db-f-name'),kind:kind,
+    host:gv('db-f-host'),port:Number(gv('db-f-port'))||3306,
+    user:gv('db-f-user'),password:gv('db-f-pass'),database:gv('db-f-database'),
+    path:gv('db-f-path'),readonly:document.getElementById('db-f-readonly').checked};
+}
+async function dbTestForm(){
+  const j=await dbApi('/api/db/test','POST',dbFormPayload());
+  dbFormBanner(j.ok?j.message:(j.error||'连接失败'),j.ok?'ok':'err');
+}
+async function dbSave(){
+  const j=await dbApi('/api/db/connections','POST',dbFormPayload());
+  if(!j.ok){dbFormBanner(j.error||'保存失败','err');return}
+  dbCloseForm();dbState.id=j.connection.id;toast('已保存连接');await dbLoad();
+}
+async function dbDelete(){
+  const c=dbState.conns.find(x=>x.id===dbState.id);if(!c)return;
+  if(!confirm('确定删除连接「'+c.name+'」吗？不会删除数据库文件。'))return;
+  const j=await dbApi('/api/db/delete','POST',{id:c.id});
+  if(j.ok){dbState.id='';toast('已删除连接');await dbLoad()}else toast(j.error||'删除失败');
+}
+</script>
+</body>
 </body>
 </html>

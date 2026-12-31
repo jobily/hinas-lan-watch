@@ -1,0 +1,24 @@
+[package]
+name = "homelab"
+version = "2.1.0"
+edition = "2021"
+
+[[bin]]
+name = "homelab"
+path = "src/main.rs"
+
+[dependencies]
+# SQLite: bundled amalgamation -> static cross-compilation without system libsqlite3
+rusqlite = { version = "0.32", features = ["bundled"] }
+# MySQL / MariaDB: pure-Rust wire protocol (MariaDB officially recommended driver),
+# default-features=false avoids native-tls/OpenSSL for musl static builds
+mysql = { version = "26", default-features = false }
+# mysql's `minimal` selects flate2/zlib; flate2 1.2 needs an explicit pure-Rust backend
+flate2 = { version = "1", default-features = false, features = ["rust_backend", "zlib"] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = true
+panic = "abort"
+codegen-units = 4

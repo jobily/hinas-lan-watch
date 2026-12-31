@@ -14,9 +14,11 @@
 //! - `sysmon`     : CPU / memory / disk / process / service telemetry
 //! - `web_ui`     : embedded single-page UI asset (`web/index.html`)
 //! - `nav`        : application navigation links and custom shortcuts
+//! - `db`         : SQLite / MySQL / MariaDB connection console
 
 mod common;
 mod config;
+mod db;
 mod events;
 mod fs_browser;
 mod http;

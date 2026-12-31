@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::common::*;
 use crate::config::*;
+use crate::db::handle_db_api;
 use crate::events::*;
 #[cfg(unix)]
 use crate::frp::handle_frp_api;
@@ -270,6 +271,8 @@ pub(crate) fn handle_client(
         }
     } else if path.starts_with("/api/nav") {
         handle_nav_api(&mut stream, method, path, &req.body, &req.headers, cfg);
+    } else if path.starts_with("/api/db/") {
+        handle_db_api(&mut stream, method, path, &req.query, &req.body, cfg);
     } else if path.starts_with("/api/alerts") {
         handle_alerts_api(&mut stream, method, path, &req.body, st, cfg);
     } else if path.starts_with("/api/sys/") {

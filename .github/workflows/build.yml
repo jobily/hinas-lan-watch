@@ -9,8 +9,17 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run cargo tests
+        run: cargo test --locked
+
   build:
     name: Build ${{ matrix.output }}
+    needs: test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -19,10 +28,16 @@ jobs:
           - arch: aarch64
             os: ubuntu-latest
             target: aarch64-unknown-linux-musl
+            cc_var: CC_aarch64_unknown_linux_musl
+            linker_var: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER
+            zig_target: aarch64-linux-musl
             output: homelab_aarch64
           - arch: armv7
             os: ubuntu-latest
             target: armv7-unknown-linux-musleabihf
+            cc_var: CC_armv7_unknown_linux_musleabihf
+            linker_var: CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER
+            zig_target: arm-linux-musleabihf
             output: homelab_armv7
           - arch: windows-x64
             os: windows-latest
@@ -32,14 +47,43 @@ jobs:
       - uses: actions/checkout@v4
       - name: Setup Rust target
         run: rustup target add ${{ matrix.target }}
+      - name: Install zig 0.13.0 and configure cross-compilation
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        env:
+          ZT: ${{ matrix.zig_target }}
+          CC_VAR: ${{ matrix.cc_var }}
+          LINKER_VAR: ${{ matrix.linker_var }}
+        run: |
+          set -euxo pipefail
+          ZIG_VERSION=0.13.0
+          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-x86_64-${ZIG_VERSION}.tar.xz" -o /tmp/zig.tar.xz
+          tar -xJf /tmp/zig.tar.xz -C /tmp
+          ZIG_BIN="/tmp/zig-linux-x86_64-${ZIG_VERSION}/zig"
+          cat > /tmp/zig-cc.sh <<EOF
+          #!/usr/bin/env bash
+          exec "$ZIG_BIN" cc -target "$ZT" "\$@"
+          EOF
+          chmod +x /tmp/zig-cc.sh
+          cat > /tmp/zig-link.sh <<EOF
+          #!/usr/bin/env bash
+          args=()
+          for a in "\$@"; do
+            case "\$a" in -nodefaultlibs|-Wl,--fix-cortex-a53-843419) ;; *) args+=("\$a") ;; esac
+          done
+          exec "$ZIG_BIN" cc -target "$ZT" -static "\${args[@]}"
+          EOF
+          chmod +x /tmp/zig-link.sh
+          echo "$CC_VAR=/tmp/zig-cc.sh" >> "$GITHUB_ENV"
+          echo "$LINKER_VAR=/tmp/zig-link.sh" >> "$GITHUB_ENV"
       - name: Build Linux static binary
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           set -euxo pipefail
           mkdir -p dist
-          rustc --edition 2021 -O -C strip=symbols -C linker=rust-lld \
-            --target ${{ matrix.target }} src/main.rs -o dist/${{ matrix.output }}
+          cargo build --release --locked --target ${{ matrix.target }}
+          cp target/${{ matrix.target }}/release/homelab dist/${{ matrix.output }}
           ls -lh dist/${{ matrix.output }}
           file dist/${{ matrix.output }}
           test $(stat -c%s dist/${{ matrix.output }}) -gt 200000
@@ -48,8 +92,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          & rustc --edition 2021 -O -C strip=symbols --target ${{ matrix.target }} src/main.rs -o dist/${{ matrix.output }}
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --target ${{ matrix.target }}
+          Copy-Item target/${{ matrix.target }}/release/homelab.exe dist/${{ matrix.output }}
           Get-Item dist/${{ matrix.output }} | Select-Object Name,Length
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -82,8 +126,8 @@ jobs:
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="v2.0-${SHORT_SHA}"
-          NOTES=$(printf 'homelab 2.0 构建产物（commit %s）：\n- homelab_aarch64: aarch64-unknown-linux-musl（比特米盒 HiNAS / 我家云）\n- homelab_armv7: armv7-unknown-linux-musleabihf（玩客云 wanos）\n- homelab_windows_x64.exe: x86_64-pc-windows-msvc（Windows 10/11 桌面版，默认端口 18090）\n\n2.0 变更：仓库与产物统一改名为 homelab；新增首位「导航」页签（威力同步 8886、frps管理 7500、Bt下载 9091、网页终端 7681，玩客云额外显示小雅 5678，支持自定义链接与图标、端口连通状态）。' "$SHORT_SHA")
+          TAG="v2.1-${SHORT_SHA}"
+          NOTES=$(printf 'homelab 2.1 构建产物（commit %%s）：\n- homelab_aarch64: aarch64-unknown-linux-musl（比特米盒 HiNAS / 我家云）\n- homelab_armv7: armv7-unknown-linux-musleabihf（玩客云 wanos）\n- homelab_windows_x64.exe: x86_64-pc-windows-msvc（Windows 10/11 桌面版，默认端口 18090）\n\n2.1 变更：新增「数据库」页签，使用 Rust（rusqlite bundled + mysql crate，参考 rdbface / sql-web 与 MariaDB 官方 Rust 连接器指南）实现 SQLite / MySQL / MariaDB 连接管理、测试连接、表与结构浏览、单条 SQL 查询（默认只读保护，最多返回 500 行）；连接配置保存于 homelab 数据目录。' "$SHORT_SHA")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/homelab_aarch64 dist/homelab_armv7 dist/homelab_windows_x64.exe \
               --repo "$GITHUB_REPOSITORY" --clobber
