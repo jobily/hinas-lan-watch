@@ -24,6 +24,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Artifacts are grouped by OS and CPU architecture (same convention as pigallery2-rust):
+        # linux_armv7  -> 玩客云 wanos (S805)
+        # linux_aarch64 -> 比特米盒 HiNAS (S905X) / 我家云 (RK3328)
+        # linux_x86    -> Linux 32 位 x86
+        # linux_x86_64 -> 通用 Linux 64 位（含飞牛 OS fnOS）
+        # windows_x64 / windows_arm64 -> Windows 桌面版
         include:
           - arch: aarch64
             os: ubuntu-latest
@@ -39,10 +45,28 @@ jobs:
             linker_var: CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER
             zig_target: arm-linux-musleabihf
             output: homelab_linux_armv7
+          - arch: x86
+            os: ubuntu-latest
+            target: i686-unknown-linux-musl
+            cc_var: CC_i686_unknown_linux_musl
+            linker_var: CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_LINKER
+            zig_target: x86-linux-musl
+            output: homelab_linux_x86
+          - arch: x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            cc_var: CC_x86_64_unknown_linux_musl
+            linker_var: CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER
+            zig_target: x86_64-linux-musl
+            output: homelab_linux_x86_64
           - arch: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
             output: homelab_windows_x64.exe
+          - arch: windows-arm64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            output: homelab_windows_arm64.exe
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust target
@@ -131,24 +155,26 @@ jobs:
         run: |
           set -euxo pipefail
           ls -lh dist
-          file dist/homelab_linux_aarch64 dist/homelab_linux_armv7 dist/homelab_windows_x64.exe
-          test -s dist/homelab_linux_aarch64
-          test -s dist/homelab_linux_armv7
-          test -s dist/homelab_windows_x64.exe
+          for f in dist/*; do file "$f"; test -s "$f"; done
+          test $(ls dist/* | wc -l) -eq 6
+          test -f dist/homelab_linux_aarch64
+          test -f dist/homelab_linux_armv7
+          test -f dist/homelab_linux_x86
+          test -f dist/homelab_linux_x86_64
+          test -f dist/homelab_windows_x64.exe
+          test -f dist/homelab_windows_arm64.exe
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="v2.2-${SHORT_SHA}"
-          NOTES=$(printf 'homelab 2.2 构建产物（commit %%s）：\n\n按操作系统与 CPU 架构区分，共 3 个产物：\n- homelab_linux_aarch64：64 位 ARM Linux，比特米盒 HiNAS（S905X）、我家云（RK3328）等，aarch64-unknown-linux-musl 静态二进制\n- homelab_linux_armv7：32 位 ARM Linux，玩客云 wanos（S805 / armv7l），armv7-unknown-linux-musleabihf 静态二进制\n- homelab_windows_x64.exe：Windows 10/11 x64 桌面版（x86_64-pc-windows-msvc），默认端口 18090\n\n2.2 变更：\n- 数据库页签升级为 phpMyAdmin 风格的「连接 › 数据库 › 表」树形导航，显示数据库名称、表数量与大小；\n- 支持会话级切换数据库（不修改已保存连接配置）、新建/删除数据库（默认只读保护，禁止删系统库）；\n- 新增表级与行级管理：新建表（自定义列）、清空/删除表、分页浏览数据、按主键新增/编辑/删除行（只读连接自动禁用）；\n- SQL 查询与表结构浏览针对当前选中库执行；\n- 修复：点击连接时面包屑容器被覆盖导致数据库列表加载中断的问题。' "$SHORT_SHA")
+          TAG="v2.3-${SHORT_SHA}"
+          NOTES=$(printf 'homelab 2.3 构建产物（commit %%s）：\n\n按操作系统与 CPU 架构区分，共 6 个产物：\n- homelab_linux_armv7：32 位 ARM Linux，玩客云 wanos（S805 / armv7l），armv7-unknown-linux-musleabihf 静态二进制\n- homelab_linux_aarch64：64 位 ARM Linux，比特米盒 HiNAS（S905X）、我家云（RK3328）等，aarch64-unknown-linux-musl 静态二进制\n- homelab_linux_x86：Linux 32 位 x86，i686-unknown-linux-musl 静态二进制\n- homelab_linux_x86_64：通用 Linux 64 位 x86_64（含飞牛 OS fnOS），x86_64-unknown-linux-musl 静态二进制\n- homelab_windows_x64.exe：Windows 10/11 x64 桌面版，x86_64-pc-windows-msvc，默认端口 18090\n- homelab_windows_arm64.exe：Windows on ARM 桌面版，aarch64-pc-windows-msvc\n\n2.3 变更：新增 Linux x86 / x86_64 与 Windows ARM64 构建产物，产物命名统一为 homelab_linux_* / homelab_windows_*。功能继承 2.2：phpMyAdmin 风格「连接 › 数据库 › 表」树形导航，数据库名称/表数量/大小展示，会话级切换库，新建/删除数据库，新建/清空/删除表，分页浏览数据，按主键新增/编辑/删除行（默认只读保护）；修复点击连接时面包屑容器被覆盖导致数据库列表加载中断的问题。' "$SHORT_SHA")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/homelab_linux_aarch64 dist/homelab_linux_armv7 dist/homelab_windows_x64.exe \
-              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" dist/homelab_linux_aarch64 dist/homelab_linux_armv7 dist/homelab_windows_x64.exe \
-              --repo "$GITHUB_REPOSITORY" \
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
               --title "homelab $TAG" \
               --notes "$NOTES" --latest
           fi
