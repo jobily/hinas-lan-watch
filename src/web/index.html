@@ -919,7 +919,7 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     </div>
     <div class="fs-main">
       <div class="fs-crumb" id="db-crumb">
-        <span class="muted">请选择左侧连接，或新建 SQLite / MySQL / MariaDB 连接</span>
+        <span class="muted" id="db-crumb-text">请选择左侧连接，或新建 SQLite / MySQL / MariaDB 连接</span>
         <span style="flex:1"></span>
         <span id="db-conn-actions" style="display:none">
           <span id="db-db-actions" style="display:none">
@@ -2591,9 +2591,9 @@ async function dbLoad(){
   if(dbState.id){await dbSelect(dbState.id)}
   else{
     document.getElementById('db-conn-actions').style.display='none';
+    document.getElementById('db-crumb-text').innerHTML='<span class="muted">请选择左侧连接，或新建 SQLite / MySQL / MariaDB 连接</span>';
     document.getElementById('db-summary-box').style.display='none';
     document.getElementById('db-schema-box').style.display='none';
-    document.getElementById('db-crumb').innerHTML='<span class="muted">请选择左侧连接，或新建 SQLite / MySQL / MariaDB 连接</span>';
   }
 }
 function dbCanWrite(){const c=dbState.conns.find(x=>x.id===dbState.id);return !!(c&&!c.readonly&&c.kind!=='sqlite')}
@@ -2656,7 +2656,7 @@ async function dbSwitchDb(db){
 async function dbTables(){
   const c=dbState.conns.find(x=>x.id===dbState.id);if(!c)return;
   const d=dbState.databases.find(x=>x.name===dbState.db);
-  document.getElementById('db-crumb').innerHTML='<b>'+dbEsc(c.name)+'</b>'+(dbState.db?'<span class="muted">›</span><b>'+dbEsc(dbState.db)+'</b>':'')+(dbState.table?'<span class="muted">›</span><b>'+dbEsc(dbState.table)+'</b>':'')+'<span class="tag">'+dbEsc(c.kind.toUpperCase())+'</span>'+(c.readonly?'<span class="tag">只读</span>':'');
+  document.getElementById('db-crumb-text').innerHTML='<b>'+dbEsc(c.name)+'</b>'+(dbState.db?'<span class="muted">›</span><b>'+dbEsc(dbState.db)+'</b>':'')+(dbState.table?'<span class="muted">›</span><b>'+dbEsc(dbState.table)+'</b>':'')+'<span class="tag">'+dbEsc(c.kind.toUpperCase())+'</span>'+(c.readonly?'<span class="tag">只读</span>':'');
   document.getElementById('db-db-actions').style.display=dbCanWrite()?'':'none';
   dbRenderSummary(d);
   const j=await dbApi('/api/db/tables?id='+encodeURIComponent(c.id)+'&database='+encodeURIComponent(dbState.db));
