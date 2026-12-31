@@ -104,7 +104,7 @@ jobs:
           args=()
           for a in "\$@"; do
             case "\$a" in
-              -nodefaultlibs|-nostartfiles|-Wl,--fix-cortex-a53-843419|*self-contained/crt*.o|-melf_i386) ;;
+              -nodefaultlibs|-nostartfiles|-Wl,--fix-cortex-a53-843419|*self-contained/crt*.o|-melf_i386|-Wl,-melf_i386) ;;
               *) args+=("\$a") ;;
             esac
           done
