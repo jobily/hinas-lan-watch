@@ -62,7 +62,17 @@ jobs:
           ZIG_BIN="/tmp/zig-linux-x86_64-${ZIG_VERSION}/zig"
           cat > /tmp/zig-cc.sh <<EOF
           #!/usr/bin/env bash
-          exec "$ZIG_BIN" cc -target "$ZT" "\$@"
+          args=()
+          skip=0
+          for a in "\$@"; do
+            if [ "\$skip" -eq 1 ]; then skip=0; continue; fi
+            case "\$a" in
+              --target=*) ;;
+              -target) skip=1 ;;
+              *) args+=("\$a") ;;
+            esac
+          done
+          exec "$ZIG_BIN" cc -target "$ZT" "\${args[@]}"
           EOF
           chmod +x /tmp/zig-cc.sh
           cat > /tmp/zig-link.sh <<EOF
