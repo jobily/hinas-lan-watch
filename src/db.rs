@@ -496,18 +496,20 @@ fn rows_json(c: &DbConn, table: &str, offset: usize, limit: usize) -> Result<Str
     let pks = pk_columns(c, &t)?;
     let q = quote_ident(c, &t);
     let limit = limit.min(200).max(1);
+    // MySQL/MariaDB prepared statements reject `OFFSET ?`; offset/limit are validated
+    // usize values, so inline them safely for both drivers.
+    let page_sql = format!(" LIMIT {} OFFSET {}", limit, offset);
     let t0 = Instant::now();
     let (columns, rows, total) = match c.kind.as_str() {
         "sqlite" => {
             let conn = sqlite_open(c)?;
             let total: i64 = conn.query_row(&format!("SELECT count(*) FROM {}", q), [], |r| r.get(0))
                 .map_err(|e| e.to_string())?;
-            let mut stmt = conn.prepare(&format!("SELECT * FROM {} LIMIT ? OFFSET ?", q))
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {}{}", q, page_sql))
                 .map_err(|e| e.to_string())?;
             let columns: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
             let mut rows: Vec<Vec<String>> = Vec::new();
-            let mut cursor = stmt.query(rusqlite::params![limit as i64, offset as i64])
-                .map_err(|e| e.to_string())?;
+            let mut cursor = stmt.query([]).map_err(|e| e.to_string())?;
             while let Some(r) = cursor.next().map_err(|e| e.to_string())? {
                 let mut row = Vec::with_capacity(columns.len());
                 for i in 0..columns.len() {
@@ -521,7 +523,7 @@ fn rows_json(c: &DbConn, table: &str, offset: usize, limit: usize) -> Result<Str
             let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
             let total: i64 = conn.query_first(format!("SELECT count(*) FROM {}", q))
                 .map_err(|e| e.to_string())?.unwrap_or(0);
-            let mut result = conn.query_iter(format!("SELECT * FROM {} LIMIT ? OFFSET ?", q))
+            let mut result = conn.query_iter(format!("SELECT * FROM {}{}", q, page_sql))
                 .map_err(|e| e.to_string())?;
             let columns: Vec<String> = result.columns().as_ref().iter()
                 .map(|col| col.name_str().into_owned()).collect();
