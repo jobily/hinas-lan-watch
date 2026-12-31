@@ -79,7 +79,10 @@ jobs:
           #!/usr/bin/env bash
           args=()
           for a in "\$@"; do
-            case "\$a" in -nodefaultlibs|-Wl,--fix-cortex-a53-843419) ;; *) args+=("\$a") ;; esac
+            case "\$a" in
+              -nodefaultlibs|-nostartfiles|-Wl,--fix-cortex-a53-843419|*self-contained/crt*.o) ;;
+              *) args+=("\$a") ;;
+            esac
           done
           exec "$ZIG_BIN" cc -target "$ZT" -static "\${args[@]}"
           EOF
@@ -89,6 +92,8 @@ jobs:
       - name: Build Linux static binary
         if: matrix.os == 'ubuntu-latest'
         shell: bash
+        env:
+          RUSTFLAGS: -C link-self-contained=no
         run: |
           set -euxo pipefail
           mkdir -p dist
