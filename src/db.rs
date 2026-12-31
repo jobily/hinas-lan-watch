@@ -109,6 +109,17 @@ fn valid_db_name(name: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
+/// Column type literal for CREATE TABLE, e.g. `INTEGER`, `VARCHAR(255)`, `DECIMAL(10,2)`.
+fn valid_col_type(ty: &str) -> Result<(), String> {
+    let s = ty.trim();
+    if s.is_empty() { return Err("列类型不能为空".into()); }
+    if s.len() > 64 { return Err("列类型过长".into()); }
+    if !s.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '(' | ')' | ',' | ' ' | '_')) {
+        return Err("列类型只能包含字母、数字、括号、逗号、空格和下划线".into());
+    }
+    Ok(())
+}
+
 // ---------------- Low-level drivers ----------------
 
 fn sqlite_open(c: &DbConn) -> Result<SqliteConn, String> {
@@ -438,6 +449,313 @@ fn schema_json(c: &DbConn, table: &str, schema: &str) -> Result<String, String> 
     Ok(format!("{{\"ok\":true,\"columns\":[{}]}}", cols.join(",")))
 }
 
+// ---------------- Table & row management ----------------
+
+fn quote_ident(c: &DbConn, s: &str) -> String {
+    if c.kind == "sqlite" { sql_ident(s, '"') } else { sql_ident(s, '`') }
+}
+
+fn require_write(c: &DbConn) -> Result<(), String> {
+    if c.readonly { Err("只读连接不允许执行修改操作".into()) } else { Ok(()) }
+}
+
+fn pk_columns(c: &DbConn, table: &str) -> Result<Vec<String>, String> {
+    let t = valid_db_name(table)?;
+    match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            let sql = format!("PRAGMA table_info({})", sql_ident(&t, '"'));
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(1)?, r.get::<_, i64>(5)?))
+            }).map_err(|e| e.to_string())?;
+            let mut pks: Vec<(i64, String)> = Vec::new();
+            for r in rows {
+                let (name, idx) = r.map_err(|e| e.to_string())?;
+                if idx > 0 { pks.push((idx, name)); }
+            }
+            pks.sort_by_key(|(idx, _)| *idx);
+            Ok(pks.into_iter().map(|(_, n)| n).collect())
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            let db = if c.database.is_empty() { "DATABASE()".to_string() }
+                else { sql_ident(&c.database, '\'') };
+            let sql = format!(
+                "SELECT column_name FROM information_schema.key_column_usage \
+                 WHERE constraint_name='PRIMARY' AND table_schema={} AND table_name={} \
+                 ORDER BY ordinal_position", db, sql_ident(&t, '\''));
+            Ok(conn.query_map(sql, |n: String| n).map_err(|e| e.to_string())?)
+        }
+        _ => Err("不支持的数据库类型".into()),
+    }
+}
+
+fn rows_json(c: &DbConn, table: &str, offset: usize, limit: usize) -> Result<String, String> {
+    let t = valid_db_name(table)?;
+    let pks = pk_columns(c, &t)?;
+    let q = quote_ident(c, &t);
+    let limit = limit.min(200).max(1);
+    let t0 = Instant::now();
+    let (columns, rows, total) = match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            let total: i64 = conn.query_row(&format!("SELECT count(*) FROM {}", q), [], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {} LIMIT ? OFFSET ?", q))
+                .map_err(|e| e.to_string())?;
+            let columns: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            let mut cursor = stmt.query(rusqlite::params![limit as i64, offset as i64])
+                .map_err(|e| e.to_string())?;
+            while let Some(r) = cursor.next().map_err(|e| e.to_string())? {
+                let mut row = Vec::with_capacity(columns.len());
+                for i in 0..columns.len() {
+                    row.push(sqlite_value(r.get_ref(i).map_err(|e| e.to_string())?));
+                }
+                rows.push(row);
+            }
+            (columns, rows, total)
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            let total: i64 = conn.query_first(format!("SELECT count(*) FROM {}", q))
+                .map_err(|e| e.to_string())?.unwrap_or(0);
+            let mut result = conn.query_iter(format!("SELECT * FROM {} LIMIT ? OFFSET ?", q))
+                .map_err(|e| e.to_string())?;
+            let columns: Vec<String> = result.columns().as_ref().iter()
+                .map(|col| col.name_str().into_owned()).collect();
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            for r in result.by_ref() {
+                let r = r.map_err(|e| e.to_string())?;
+                let mut row = Vec::with_capacity(columns.len());
+                for i in 0..columns.len() {
+                    let v: MySqlValue = r.get(i).unwrap_or(MySqlValue::NULL);
+                    row.push(mysql_value(&v));
+                }
+                rows.push(row);
+            }
+            (columns, rows, total)
+        }
+        _ => return Err("不支持的数据库类型".into()),
+    };
+    let cols: Vec<String> = columns.iter().map(|c| jstr(c)).collect();
+    let row_json: Vec<String> = rows.iter().map(|r| {
+        let cells: Vec<String> = r.iter().map(|c| jstr(c)).collect();
+        format!("[{}]", cells.join(","))
+    }).collect();
+    let pk_json: Vec<String> = pks.iter().map(|p| jstr(p)).collect();
+    Ok(format!(
+        "{{\"ok\":true,\"columns\":[{}],\"rows\":[{}],\"pks\":[{}],\"total\":{},\"offset\":{},\"limit\":{},\"elapsed_ms\":{}}}",
+        cols.join(","), row_json.join(","), pk_json.join(","), total, offset, limit,
+        t0.elapsed().as_millis()))
+}
+
+/// Flattens a JSON object `{col: value}` into validated (column, Option<value>) pairs.
+fn kv_pairs(v: &JVal) -> Result<Vec<(String, Option<String>)>, String> {
+    let m = v.as_obj().ok_or("参数格式错误，需要对象")?;
+    let mut out = Vec::new();
+    for (k, val) in m {
+        let name = valid_db_name(k)?;
+        let s = match val {
+            JVal::Null => None,
+            JVal::Str(s) => Some(s.clone()),
+            JVal::Num(n) => Some({
+                if n.fract() == 0.0 && n.abs() < 9e15 { format!("{}", *n as i64) } else { n.to_string() }
+            }),
+            JVal::Bool(b) => Some(if *b { "1".into() } else { "0".into() }),
+            _ => None,
+        };
+        out.push((name, s));
+    }
+    Ok(out)
+}
+
+fn bind_value(s: &Option<String>) -> rusqlite::types::Value {
+    match s {
+        Some(s) => rusqlite::types::Value::Text(s.clone()),
+        None => rusqlite::types::Value::Null,
+    }
+}
+
+fn mysql_bind(s: &Option<String>) -> MySqlValue {
+    match s {
+        Some(s) => MySqlValue::Bytes(s.clone().into_bytes()),
+        None => MySqlValue::NULL,
+    }
+}
+
+fn row_insert(c: &DbConn, table: &str, values: &JVal) -> Result<String, String> {
+    require_write(c)?;
+    let t = valid_db_name(table)?;
+    let pairs = kv_pairs(values)?;
+    if pairs.is_empty() { return Err("没有可写入的列".into()); }
+    let cols: Vec<String> = pairs.iter().map(|(k, _)| quote_ident(c, k)).collect();
+    let marks: Vec<&str> = pairs.iter().map(|_| "?").collect();
+    let sql = format!("INSERT INTO {} ({}) VALUES ({})",
+        quote_ident(c, &t), cols.join(", "), marks.join(", "));
+    match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            let vals: Vec<rusqlite::types::Value> = pairs.iter().map(|(_, v)| bind_value(v)).collect();
+            conn.execute(&sql, rusqlite::params_from_iter(vals)).map_err(|e| e.to_string())?;
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            let vals: Vec<MySqlValue> = pairs.iter().map(|(_, v)| mysql_bind(v)).collect();
+            conn.exec_drop(&sql, vals).map_err(|e| e.to_string())?;
+        }
+        _ => return Err("不支持的数据库类型".into()),
+    }
+    Ok("已插入 1 行".into())
+}
+
+fn row_update(c: &DbConn, table: &str, pk: &JVal, values: &JVal) -> Result<String, String> {
+    require_write(c)?;
+    let t = valid_db_name(table)?;
+    let pk_pairs = kv_pairs(pk)?;
+    if pk_pairs.is_empty() { return Err("缺少主键条件".into()); }
+    let pks = pk_columns(c, &t)?;
+    for (k, v) in &pk_pairs {
+        if v.is_none() { return Err(format!("主键列 {} 的值不能为空", k)); }
+        if !pks.contains(k) { return Err(format!("条件列 {} 不是主键，仅支持按主键更新", k)); }
+    }
+    let val_pairs = kv_pairs(values)?;
+    if val_pairs.is_empty() { return Err("没有需要更新的列".into()); }
+    for (k, _) in &val_pairs {
+        if pk_pairs.iter().any(|(p, _)| p == k) {
+            return Err(format!("不允许修改主键列 {}", k));
+        }
+    }
+    let sets: Vec<String> = val_pairs.iter().map(|(k, _)| format!("{} = ?", quote_ident(c, k))).collect();
+    let wheres: Vec<String> = pk_pairs.iter().map(|(k, _)| format!("{} = ?", quote_ident(c, k))).collect();
+    let sql = format!("UPDATE {} SET {} WHERE {}",
+        quote_ident(c, &t), sets.join(", "), wheres.join(" AND "));
+    let mut bind: Vec<Option<String>> = val_pairs.into_iter().map(|(_, v)| v).collect();
+    bind.extend(pk_pairs.into_iter().map(|(_, v)| v));
+    let n = match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            let vals: Vec<rusqlite::types::Value> = bind.iter().map(bind_value).collect();
+            conn.execute(&sql, rusqlite::params_from_iter(vals)).map_err(|e| e.to_string())? as u64
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            let vals: Vec<MySqlValue> = bind.iter().map(mysql_bind).collect();
+            conn.exec_drop(&sql, vals).map_err(|e| e.to_string())?;
+            conn.affected_rows()
+        }
+        _ => return Err("不支持的数据库类型".into()),
+    };
+    Ok(format!("已更新 {} 行", n))
+}
+
+fn row_delete(c: &DbConn, table: &str, pk: &JVal) -> Result<String, String> {
+    require_write(c)?;
+    let t = valid_db_name(table)?;
+    let pk_pairs = kv_pairs(pk)?;
+    if pk_pairs.is_empty() { return Err("缺少主键条件".into()); }
+    let pks = pk_columns(c, &t)?;
+    for (k, v) in &pk_pairs {
+        if v.is_none() { return Err(format!("主键列 {} 的值不能为空", k)); }
+        if !pks.contains(k) { return Err(format!("条件列 {} 不是主键，仅支持按主键删除", k)); }
+    }
+    let wheres: Vec<String> = pk_pairs.iter().map(|(k, _)| format!("{} = ?", quote_ident(c, k))).collect();
+    let sql = format!("DELETE FROM {} WHERE {}", quote_ident(c, &t), wheres.join(" AND "));
+    let bind: Vec<Option<String>> = pk_pairs.into_iter().map(|(_, v)| v).collect();
+    let n = match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            let vals: Vec<rusqlite::types::Value> = bind.iter().map(bind_value).collect();
+            conn.execute(&sql, rusqlite::params_from_iter(vals)).map_err(|e| e.to_string())? as u64
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            let vals: Vec<MySqlValue> = bind.iter().map(mysql_bind).collect();
+            conn.exec_drop(&sql, vals).map_err(|e| e.to_string())?;
+            conn.affected_rows()
+        }
+        _ => return Err("不支持的数据库类型".into()),
+    };
+    Ok(format!("已删除 {} 行", n))
+}
+
+fn create_table(c: &DbConn, table: &str, cols: &JVal) -> Result<String, String> {
+    require_write(c)?;
+    let t = valid_db_name(table)?;
+    let arr = cols.as_arr().ok_or("缺少列定义")?;
+    if arr.is_empty() { return Err("至少需要一列".into()); }
+    let mut defs: Vec<String> = Vec::new();
+    let mut pks: Vec<String> = Vec::new();
+    for cv in arr {
+        let name = valid_db_name(&json_str(cv, "name"))?;
+        let ty = json_str(cv, "type");
+        valid_col_type(&ty)?;
+        let nullable = cv.get("nullable").and_then(|x| x.as_bool()).unwrap_or(true);
+        let pk = cv.get("pk").and_then(|x| x.as_bool()).unwrap_or(false);
+        let mut d = format!("{} {}", quote_ident(c, &name), ty.trim());
+        if !nullable { d.push_str(" NOT NULL"); }
+        if pk { pks.push(quote_ident(c, &name)); }
+        defs.push(d);
+    }
+    if !pks.is_empty() {
+        defs.push(format!("PRIMARY KEY ({})", pks.join(", ")));
+    }
+    let sql = format!("CREATE TABLE {} ({})", quote_ident(c, &t), defs.join(", "));
+    match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            conn.execute_batch(&sql).map_err(|e| e.to_string())?;
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            conn.query_drop(&sql).map_err(|e| e.to_string())?;
+        }
+        _ => return Err("不支持的数据库类型".into()),
+    }
+    Ok(format!("表 {} 已创建", t))
+}
+
+fn drop_table(c: &DbConn, table: &str) -> Result<String, String> {
+    require_write(c)?;
+    let t = valid_db_name(table)?;
+    let sql = format!("DROP TABLE {}", quote_ident(c, &t));
+    match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            conn.execute_batch(&sql).map_err(|e| e.to_string())?;
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            conn.query_drop(&sql).map_err(|e| e.to_string())?;
+        }
+        _ => return Err("不支持的数据库类型".into()),
+    }
+    Ok(format!("表 {} 已删除", t))
+}
+
+fn truncate_table(c: &DbConn, table: &str) -> Result<String, String> {
+    require_write(c)?;
+    let t = valid_db_name(table)?;
+    let sql = match c.kind.as_str() {
+        "sqlite" => format!("DELETE FROM {}", quote_ident(c, &t)),
+        "mysql" | "mariadb" => format!("TRUNCATE TABLE {}", quote_ident(c, &t)),
+        _ => return Err("不支持的数据库类型".into()),
+    };
+    match c.kind.as_str() {
+        "sqlite" => {
+            let conn = sqlite_open(c)?;
+            conn.execute_batch(&sql).map_err(|e| e.to_string())?;
+        }
+        "mysql" | "mariadb" => {
+            let mut conn = MySqlConn::new(mysql_opts(c)?).map_err(|e| e.to_string())?;
+            conn.query_drop(&sql).map_err(|e| e.to_string())?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(format!("表 {} 已清空", t))
+}
+
 // ---------------- HTTP API ----------------
 
 pub(crate) fn handle_db_api(
@@ -570,6 +888,41 @@ pub(crate) fn handle_db_api(
                 Err(e) => api_json(stream, "200 OK", &j_err(&e)),
             }
         }
+        ("GET", "/api/db/rows") => {
+            let off = fs_query_get(query, "offset").parse::<usize>().unwrap_or(0);
+            let lim = fs_query_get(query, "limit").parse::<usize>().unwrap_or(50);
+            match find_conn(cfg, &fs_query_get(query, "id")) {
+                Some(c) => {
+                    let c = with_database(&c, &fs_query_get(query, "database"));
+                    match rows_json(&c, &fs_query_get(query, "table"), off, lim) {
+                        Ok(j) => api_json(stream, "200 OK", &j),
+                        Err(e) => api_json(stream, "200 OK", &j_err(&e)),
+                    }
+                }
+                None => api_json(stream, "404 Not Found", &j_err("连接不存在")),
+            }
+        }
+        ("POST", "/api/db/table/create") | ("POST", "/api/db/table/drop") | ("POST", "/api/db/table/truncate")
+        | ("POST", "/api/db/row/insert") | ("POST", "/api/db/row/update") | ("POST", "/api/db/row/delete") => {
+            let v = match parse_json(body) { Some(v) => v, None => { api_json(stream, "400 Bad Request", &j_err("无效的 JSON")); return; } };
+            let c = match find_conn(cfg, &json_str(&v, "id")) {
+                Some(c) => with_database(&c, &json_str(&v, "database")),
+                None => { api_json(stream, "404 Not Found", &j_err("连接不存在")); return; }
+            };
+            let table = json_str(&v, "table");
+            let result = match path {
+                "/api/db/table/create" => create_table(&c, &table, v.get("columns").unwrap_or(&JVal::Null)),
+                "/api/db/table/drop" => drop_table(&c, &table),
+                "/api/db/table/truncate" => truncate_table(&c, &table),
+                "/api/db/row/insert" => row_insert(&c, &table, v.get("values").unwrap_or(&JVal::Null)),
+                "/api/db/row/update" => row_update(&c, &table, v.get("pk").unwrap_or(&JVal::Null), v.get("values").unwrap_or(&JVal::Null)),
+                _ => row_delete(&c, &table, v.get("pk").unwrap_or(&JVal::Null)),
+            };
+            match result {
+                Ok(msg) => api_json(stream, "200 OK", &j_ok(&msg)),
+                Err(e) => api_json(stream, "200 OK", &j_err(&e)),
+            }
+        }
         _ => api_json(stream, "404 Not Found", &j_err("not found")),
     }
 }
@@ -621,6 +974,54 @@ mod tests {
         assert_eq!(base.database, "");
         assert!(create_database(&base, "newdb").is_err());
         assert!(drop_database(&base, "newdb").is_err());
+    }
+
+    #[test]
+    fn table_and_row_ops_end_to_end() {
+        let p = std::env::temp_dir().join(format!("homelab_db_rows_{}.db", now_ts()));
+        let c = DbConn {
+            id: "t".into(), name: "t".into(), kind: "sqlite".into(),
+            host: String::new(), port: 0, user: String::new(), password: String::new(),
+            database: String::new(), path: p.to_string_lossy().into_owned(), readonly: false,
+        };
+        let _ = fs::remove_file(&p);
+        let cols = parse_json(r#"[{"name":"id","type":"INTEGER","pk":true,"nullable":false},
+            {"name":"title","type":"TEXT","nullable":true},{"name":"qty","type":"INTEGER","nullable":true}]"#).unwrap();
+        let msg = create_table(&c, "items", &cols).unwrap();
+        assert!(msg.contains("items"), "{}", msg);
+        assert!(valid_col_type("VARCHAR(255); DROP TABLE x").is_err());
+        assert!(valid_col_type("DECIMAL(10,2)").is_ok());
+
+        let ro = DbConn { readonly: true, ..c.clone() };
+        assert!(row_insert(&ro, "items", &JVal::Null).is_err());
+        assert!(drop_table(&ro, "items").is_err());
+        assert!(truncate_table(&ro, "items").is_err());
+
+        let vals = parse_json(r#"{"id":1,"title":"hello","qty":5}"#).unwrap();
+        assert!(row_insert(&c, "items", &vals).is_ok());
+        let vals2 = parse_json(r#"{"id":2,"title":"world","qty":null}"#).unwrap();
+        assert!(row_insert(&c, "items", &vals2).is_ok());
+        assert!(row_insert(&c, "items", &JVal::Null).is_err());
+
+        let page = rows_json(&c, "items", 0, 50).unwrap();
+        assert!(page.contains("\"total\":2") && page.contains("\"pks\":[\"id\"]"), "{}", page);
+        let page2 = rows_json(&c, "items", 1, 1).unwrap();
+        assert!(page2.contains("world") && !page2.contains("hello"), "{}", page2);
+
+        let pk = parse_json(r#"{"id":1}"#).unwrap();
+        let upd = parse_json(r#"{"title":"hi","qty":9}"#).unwrap();
+        assert!(row_update(&c, "items", &pk, &upd).is_ok());
+        assert!(row_update(&c, "items", &pk, &pk).is_err());
+        assert!(row_delete(&c, "items", &parse_json(r#"{"title":"hi"}"#).unwrap()).is_err());
+        let page3 = rows_json(&c, "items", 0, 50).unwrap();
+        assert!(page3.contains("\"total\":2") && page3.contains("hi") && !page3.contains("hello"), "{}", page3);
+
+        assert!(truncate_table(&c, "items").is_ok());
+        let page4 = rows_json(&c, "items", 0, 50).unwrap();
+        assert!(page4.contains("\"total\":0"), "{}", page4);
+        assert!(drop_table(&c, "items").is_ok());
+        assert!(rows_json(&c, "items", 0, 50).is_err());
+        let _ = fs::remove_file(&p);
     }
 
     #[test]

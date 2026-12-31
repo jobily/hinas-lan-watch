@@ -990,6 +990,38 @@ details.rawbox summary{cursor:pointer;font-size:13px;color:var(--blue);margin-bo
     </div>
   </div>
 </div>
+<div id="db-row-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)dbCloseRowForm()">
+  <div class="fs-modal-box" style="max-width:620px">
+    <div class="fs-modal-head">
+      <span id="db-row-title">编辑行</span>
+      <span><button class="secondary small" onclick="dbCloseRowForm()">取消</button></span>
+    </div>
+    <div class="fs-modal-body" style="display:block;padding:16px;max-height:60vh;overflow:auto" id="db-row-fields"></div>
+    <div class="fbanner" id="db-row-banner" style="margin:0 16px 8px"></div>
+    <div style="padding:0 16px 16px;display:flex;gap:8px;justify-content:flex-end">
+      <button class="secondary small" onclick="dbCloseRowForm()">取消</button>
+      <button class="small" onclick="dbSaveRow()">保存</button>
+    </div>
+  </div>
+</div>
+<div id="db-table-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)dbCloseTableForm()">
+  <div class="fs-modal-box" style="max-width:640px">
+    <div class="fs-modal-head">
+      <span>新建表</span>
+      <span><button class="secondary small" onclick="dbCloseTableForm()">取消</button></span>
+    </div>
+    <div class="fs-modal-body" style="display:block;padding:16px">
+      <div class="frow"><label>表名</label><input id="db-t-name" placeholder="例如 photos_meta"></div>
+      <div id="db-t-cols"></div>
+      <div style="margin-top:6px"><button class="secondary small" onclick="dbAddColRow()">+ 添加列</button></div>
+      <div class="fbanner" id="db-table-banner" style="margin-top:10px"></div>
+    </div>
+    <div style="padding:0 16px 16px;display:flex;gap:8px;justify-content:flex-end">
+      <button class="secondary small" onclick="dbCloseTableForm()">取消</button>
+      <button class="small" onclick="dbCreateTable()">创建</button>
+    </div>
+  </div>
+</div>
 <div id="fs-rename-modal" class="fs-modal" style="display:none" onclick="if(event.target===this)fsCloseDialog('fs-rename-modal')">
   <div class="fs-dialog">
     <h3>重命名</h3>
@@ -2538,7 +2570,7 @@ navLoad();
 setInterval(()=>{if(curTab==='nav'&&!document.hidden)navLoad()},30000);
 </script>
 <script>
-const dbState={id:'',db:'',conns:[],databases:[],tables:[],info:null};
+const dbState={id:'',db:'',table:'',page:0,pageSize:50,total:0,pks:[],conns:[],databases:[],tables:[],info:null};
 function dbEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 function dbBanner(msg,kind){const b=document.getElementById('db-banner');b.className='fbanner '+(kind||'');b.style.display=msg?'block':'none';b.textContent=msg||''}
 function dbFormBanner(msg,kind){const b=document.getElementById('db-form-banner');b.className='fbanner '+(kind||'');b.style.display=msg?'block':'none';b.textContent=msg||''}
@@ -2565,6 +2597,8 @@ async function dbLoad(){
   }
 }
 function dbCanWrite(){const c=dbState.conns.find(x=>x.id===dbState.id);return !!(c&&!c.readonly&&c.kind!=='sqlite')}
+function dbCanWriteTable(){const c=dbState.conns.find(x=>x.id===dbState.id);return !!(c&&!c.readonly)}
+function dbResetTable(){dbState.table='';dbState.page=0;dbState.total=0;dbState.pks=[];dbState.columns=[]}
 function dbRenderConns(){
   const box=document.getElementById('db-conn-list');
   if(!dbState.conns.length){box.innerHTML='<div class="muted" style="font-size:12px;padding:6px">暂无连接</div>';return}
@@ -2593,8 +2627,11 @@ function dbRenderConns(){
 }
 async function dbSelect(id){
   dbState.id=id;dbState.db='';dbState.databases=[];dbState.tables=[];
-  dbRenderConns();document.getElementById('db-conn-actions').style.display='';
-  document.getElementById('db-schema-box').style.display='none';dbBanner('');
+  dbResetTable();dbRenderConns();
+  document.getElementById('db-conn-actions').style.display='';
+  document.getElementById('db-schema-box').style.display='none';
+  document.getElementById('db-result').innerHTML='';
+  dbBanner('');
   await dbDatabases();
 }
 async function dbDatabases(){
@@ -2610,34 +2647,213 @@ async function dbDatabases(){
   await dbTables();
 }
 async function dbSwitchDb(db){
-  dbState.db=db;dbState.tables=[];dbRenderConns();await dbTables();
+  dbState.db=db;dbState.tables=[];
+  dbResetTable();
+  document.getElementById('db-schema-box').style.display='none';
+  document.getElementById('db-result').innerHTML='';
+  dbRenderConns();await dbTables();
 }
 async function dbTables(){
   const c=dbState.conns.find(x=>x.id===dbState.id);if(!c)return;
   const d=dbState.databases.find(x=>x.name===dbState.db);
-  document.getElementById('db-crumb').innerHTML='<b>'+dbEsc(c.name)+'</b>'+(dbState.db?'<span class="muted">›</span><b>'+dbEsc(dbState.db)+'</b>':'')+'<span class="tag">'+dbEsc(c.kind.toUpperCase())+'</span>'+(c.readonly?'<span class="tag">只读</span>':'');
+  document.getElementById('db-crumb').innerHTML='<b>'+dbEsc(c.name)+'</b>'+(dbState.db?'<span class="muted">›</span><b>'+dbEsc(dbState.db)+'</b>':'')+(dbState.table?'<span class="muted">›</span><b>'+dbEsc(dbState.table)+'</b>':'')+'<span class="tag">'+dbEsc(c.kind.toUpperCase())+'</span>'+(c.readonly?'<span class="tag">只读</span>':'');
   document.getElementById('db-db-actions').style.display=dbCanWrite()?'':'none';
-  const sum=document.getElementById('db-summary-box');
-  sum.style.display='';
-  sum.innerHTML=dbState.db
-    ?'<div class="muted" style="font-size:12px">当前数据库：<b>'+dbEsc(dbState.db)+'</b>'+(d?' · '+d.tables+' 张表 · '+(d.size/1024).toFixed(1)+' KB':'')+' · 点击左侧表名浏览</div>'
-    :'<div class="muted" style="font-size:12px">暂无数据库，可点击「+ 新建库」</div>';
+  dbRenderSummary(d);
   const j=await dbApi('/api/db/tables?id='+encodeURIComponent(c.id)+'&database='+encodeURIComponent(dbState.db));
   if(!j.ok){dbBanner(j.error||'读取表失败','err');return}
   dbState.tables=j.tables||[];dbRenderConns();
 }
+function dbRenderSummary(d){
+  const sum=document.getElementById('db-summary-box');
+  sum.style.display='';
+  const wt=dbCanWriteTable();
+  let h='';
+  if(dbState.table){
+    const from=dbState.page*dbState.pageSize+1,to=Math.min((dbState.page+1)*dbState.pageSize,dbState.total);
+    h='<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px">'
+      +'<b>▤ '+dbEsc(dbState.table)+'</b><span class="muted">共 '+dbState.total+' 行'+(dbState.total?' · 第 '+from+'-'+to+' 行':'')+'</span>'
+      +'<span style="flex:1"></span>'
+      +(wt&&dbState.pks.length?'<button class="small" onclick="dbOpenRowForm(\'insert\')">+ 新建行</button>':'')
+      +'<button class="secondary small" onclick="dbRows()">刷新</button>'
+      +'<button class="secondary small" onclick="dbPage(-1)" '+(dbState.page>0?'':'disabled')+'>上一页</button>'
+      +'<button class="secondary small" onclick="dbPage(1)" '+(from+dbState.pageSize<=dbState.total?'':'disabled')+'>下一页</button>'
+      +(wt?'<button class="secondary small danger-btn" onclick="dbTruncateTable()">清空表</button>'
+      +'<button class="small danger-btn" onclick="dbDropTable()">删除表</button>':'')
+      +'</div>';
+  }else{
+    h='<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px">'
+      +(dbState.db?'<span class="muted">当前数据库：<b>'+dbEsc(dbState.db)+'</b>'+(d?' · '+d.tables+' 张表 · '+(d.size/1024).toFixed(1)+' KB':'')+' · 点击左侧表名浏览</span>':'<span class="muted">暂无数据库，可点击「+ 新建库」</span>')
+      +'<span style="flex:1"></span>'
+      +(wt&&dbState.db?'<button class="small" onclick="dbOpenTableForm()">+ 新建表</button>':'')
+      +'</div>';
+  }
+  sum.innerHTML=h;
+}
+function dbPage(delta){
+  if(dbState.page+delta<0)return;
+  dbState.page+=delta;
+  const from=dbState.page*dbState.pageSize;
+  if(from>=dbState.total&&dbState.total>0){dbState.page=Math.max(0,Math.ceil(dbState.total/dbState.pageSize)-1)}
+  dbRows();
+}
+async function dbRows(){
+  const c=dbState.conns.find(x=>x.id===dbState.id);if(!c||!dbState.table)return;
+  const j=await dbApi('/api/db/rows?id='+encodeURIComponent(c.id)+'&database='+encodeURIComponent(dbState.db)
+    +'&table='+encodeURIComponent(dbState.table)+'&offset='+(dbState.page*dbState.pageSize)+'&limit='+dbState.pageSize);
+  if(!j.ok){dbBanner(j.error||'读取数据失败','err');return}
+  dbBanner('');
+  dbState.columns=j.columns||[];dbState.rows=j.rows||[];dbState.pks=j.pks||[];dbState.total=j.total||0;
+  dbRenderSummary(dbState.databases.find(x=>x.name===dbState.db));
+  const res=document.getElementById('db-result');
+  const wt=dbCanWriteTable()&&dbState.pks.length;
+  let h='<table class="ftable"><thead><tr>'+dbState.columns.map(c=>'<th>'+dbEsc(c)+'</th>').join('');
+  if(wt)h+='<th style="width:110px">操作</th>';
+  h+='</tr></thead><tbody>';
+  if(!dbState.rows.length)h+='<tr><td colspan="'+(dbState.columns.length+(wt?1:0))+'" class="muted" style="text-align:center">没有数据</td></tr>';
+  h+=dbState.rows.map((r,ri)=>{
+    let s='<tr>'+r.map(v=>'<td title="'+dbEsc(v)+'">'+(v.length>120?dbEsc(v.slice(0,120))+'…':dbEsc(v))+'</td>').join('');
+    if(wt){
+      s+='<td><a href="javascript:void(0)" onclick="dbOpenRowForm(\'edit\','+ri+')">编辑</a> <a href="javascript:void(0)" style="color:#dc2626" onclick="dbDeleteRow('+ri+')">删除</a></td>';
+    }
+    return s+'</tr>';
+  }).join('');
+  h+='</tbody></table>';
+  res.innerHTML=h;
+}
 async function dbBrowseTable(idx){
   const t=dbState.tables[idx];const c=dbState.conns.find(x=>x.id===dbState.id);if(!t||!c)return;
-  const q=c.kind==='sqlite'?'"'+t.name.replace(/"/g,'""')+'"':'`'+t.name.replace(/`/g,'``')+'`';
-  document.getElementById('db-sql').value='SELECT * FROM '+q+' LIMIT 100';
+  dbState.table=t.name;dbState.page=0;
+  document.getElementById('db-sql').value='';
   const su='/api/db/schema?id='+encodeURIComponent(c.id)+'&table='+encodeURIComponent(t.name)+'&schema='+encodeURIComponent(t.schema||dbState.db||'')+'&database='+encodeURIComponent(dbState.db);
   const j=await dbApi(su);
   const box=document.getElementById('db-schema-box');
   if(box){
     box.style.display='';
-    box.innerHTML=(j.ok&&j.columns&&j.columns.length)?'<details class="rawbox" open><summary>表结构：'+dbEsc(t.name)+'</summary><div class="table-wrap"><table class="stable"><thead><tr><th>列</th><th>类型</th><th>可空</th><th>主键</th><th>默认值</th></tr></thead><tbody>'+j.columns.map(x=>'<tr><td>'+dbEsc(x.name)+'</td><td>'+dbEsc(x.type)+'</td><td>'+(x.nullable?'是':'否')+'</td><td>'+(x.pk?'✓':'')+'</td><td>'+dbEsc(x.default)+'</td></tr>').join('')+'</tbody></table></div></details>':'';
+    box.innerHTML=(j.ok&&j.columns&&j.columns.length)?'<details class="rawbox"><summary>表结构：'+dbEsc(t.name)+'</summary><div class="table-wrap"><table class="stable"><thead><tr><th>列</th><th>类型</th><th>可空</th><th>主键</th><th>默认值</th></tr></thead><tbody>'+j.columns.map(x=>'<tr><td>'+dbEsc(x.name)+'</td><td>'+dbEsc(x.type)+'</td><td>'+(x.nullable?'是':'否')+'</td><td>'+(x.pk?'✓':'')+'</td><td>'+dbEsc(x.default)+'</td></tr>').join('')+'</tbody></table></div></details>':'';
   }
-  await dbRun();
+  await dbRows();
+}
+function dbRowPkOf(ri){
+  const r=dbState.rows[ri];if(!r)return null;
+  const pk={};let ok=true;
+  dbState.pks.forEach(p=>{
+    const i=dbState.columns.indexOf(p);
+    const v=i>=0?r[i]:null;
+    if(v===null||v==='')ok=false;
+    pk[p]=v;
+  });
+  return ok?pk:null;
+}
+function dbCloseRowForm(){document.getElementById('db-row-modal').style.display='none'}
+function dbOpenRowForm(mode,ri){
+  if(!dbState.table)return;
+  dbFormBanner2('');
+  const editing=mode==='edit';
+  document.getElementById('db-row-title').textContent=(editing?'编辑行 · ':'新建行 · ')+dbState.table;
+  const box=document.getElementById('db-row-fields');
+  const orig=editing?dbState.rows[ri]:null;
+  box.innerHTML=dbState.columns.map((cn,i)=>{
+    const isPk=dbState.pks.includes(cn);
+    const val=editing&&orig&&i<orig.length?orig[i]:'';
+    const dis=editing&&isPk?'disabled':'';
+    return '<div class="frow" style="align-items:center"><label style="width:140px" title="'+dbEsc(cn)+'">'+dbEsc(cn)+(isPk?' <span class="tag">主键</span>':'')+'</label>'
+      +'<input id="db-r-col-'+i+'" value="'+dbEsc(val)+'" '+dis+' placeholder="'+(isPk&&editing?'主键不可修改':'')+'">'
+      +'<label style="width:auto;font-size:12px"><input type="checkbox" id="db-r-null-'+i+'" '+(editing&&val===''?'checked':'')+'> NULL</label></div>';
+  }).join('');
+  document.getElementById('db-row-modal').style.display='flex';
+  dbState.editMode=editing?ri:-1;
+}
+function dbFormBanner2(msg,kind){const b=document.getElementById('db-row-banner');b.className='fbanner '+(kind||'');b.style.display=msg?'block':'none';b.textContent=msg||''}
+async function dbSaveRow(){
+  const editing=dbState.editMode>=0;
+  const pk={};const values={};
+  let hasValue=false;
+  dbState.columns.forEach((cn,i)=>{
+    const el=document.getElementById('db-r-col-'+i);
+    const nl=document.getElementById('db-r-null-'+i);
+    if(!el)return;
+    const isPk=dbState.pks.includes(cn);
+    if(editing&&isPk){pk[cn]=el.value;return}
+    if(nl&&nl.checked){values[cn]=null;hasValue=true;return}
+    if(el.value!==''){values[cn]=el.value;hasValue=true}
+  });
+  if(editing){
+    if(!Object.keys(pk).length){dbFormBanner2('缺少主键','err');return}
+    if(!hasValue){dbFormBanner2('没有修改任何字段','err');return}
+    const j=await dbApi('/api/db/row/update','POST',{id:dbState.id,database:dbState.db,table:dbState.table,pk:pk,values:values});
+    if(!j.ok){dbFormBanner2(j.error||'更新失败','err');return}
+    dbCloseRowForm();toast(j.message||'已更新');
+  }else{
+    if(!hasValue){dbFormBanner2('请至少填写一个字段','err');return}
+    const j=await dbApi('/api/db/row/insert','POST',{id:dbState.id,database:dbState.db,table:dbState.table,values:values});
+    if(!j.ok){dbFormBanner2(j.error||'插入失败','err');return}
+    dbCloseRowForm();toast(j.message||'已插入');
+  }
+  await dbRows();
+}
+async function dbDeleteRow(ri){
+  const pk=dbRowPkOf(ri);
+  if(!pk){dbBanner('该表没有可用的主键，无法定位行','err');return}
+  if(!confirm('确定删除这一行吗？'))return;
+  const j=await dbApi('/api/db/row/delete','POST',{id:dbState.id,database:dbState.db,table:dbState.table,pk:pk});
+  if(!j.ok){dbBanner(j.error||'删除失败','err');return}
+  toast(j.message||'已删除');await dbRows();
+}
+async function dbTruncateTable(){
+  if(!dbState.table)return;
+  if(!confirm('确定清空表「'+dbState.table+'」的全部数据吗？此操作不可恢复。'))return;
+  const j=await dbApi('/api/db/table/truncate','POST',{id:dbState.id,database:dbState.db,table:dbState.table});
+  if(!j.ok){dbBanner(j.error||'清空失败','err');return}
+  dbState.page=0;toast(j.message||'已清空');await dbRows();
+}
+async function dbDropTable(){
+  if(!dbState.table)return;
+  const typed=prompt('此操作将删除表及其全部数据，不可恢复。\n请输入表名「'+dbState.table+'」以确认：');
+  if(typed!==dbState.table){if(typed!==null)toast('名称不匹配，已取消');return}
+  const j=await dbApi('/api/db/table/drop','POST',{id:dbState.id,database:dbState.db,table:dbState.table});
+  if(!j.ok){dbBanner(j.error||'删除表失败','err');return}
+  dbResetTable();
+  document.getElementById('db-schema-box').style.display='none';
+  document.getElementById('db-result').innerHTML='';
+  toast(j.message||'表已删除');await dbTables();
+}
+function dbCloseTableForm(){document.getElementById('db-table-modal').style.display='none'}
+function dbAddColRow(defaults){
+  const box=document.getElementById('db-t-cols');
+  const d=defaults||{name:'',type:'TEXT'};
+  const idx=box.children.length;
+  const div=document.createElement('div');
+  div.className='frow';div.style.alignItems='center';
+  div.innerHTML='<input id="db-t-cname-'+idx+'" placeholder="列名" value="'+dbEsc(d.name)+'" style="max-width:160px">'
+    +'<input id="db-t-ctype-'+idx+'" placeholder="类型，如 INTEGER / TEXT / VARCHAR(255)" value="'+dbEsc(d.type)+'">'
+    +'<label style="width:auto;font-size:12px"><input type="checkbox" id="db-t-cpk-'+idx+'" '+(d.pk?'checked':'')+'> 主键</label>'
+    +'<label style="width:auto;font-size:12px"><input type="checkbox" id="db-t-cnull-'+idx+'" '+(d.nullable===false?'':'checked')+'> 可空</label>'
+    +'<span class="muted" style="cursor:pointer;padding:0 6px" onclick="this.parentElement.remove()">×</span>';
+  box.appendChild(div);
+}
+function dbOpenTableForm(){
+  dbFormBanner3('');
+  sv('db-t-name','');
+  document.getElementById('db-t-cols').innerHTML='';
+  dbAddColRow({name:'id',type:'INTEGER',pk:true,nullable:false});
+  dbAddColRow({name:'name',type:'TEXT'});
+  document.getElementById('db-table-modal').style.display='flex';
+}
+function dbFormBanner3(msg,kind){const b=document.getElementById('db-table-banner');b.className='fbanner '+(kind||'');b.style.display=msg?'block':'none';b.textContent=msg||''}
+async function dbCreateTable(){
+  const name=gv('db-t-name');
+  const cols=[];
+  const box=document.getElementById('db-t-cols');
+  for(let i=0;i<box.children.length;i++){
+    const cn=gv('db-t-cname-'+i),ct=gv('db-t-ctype-'+i);
+    if(!cn)continue;
+    cols.push({name:cn,type:ct,pk:document.getElementById('db-t-cpk-'+i).checked,
+      nullable:document.getElementById('db-t-cnull-'+i).checked});
+  }
+  const j=await dbApi('/api/db/table/create','POST',{id:dbState.id,database:dbState.db,table:name,columns:cols});
+  if(!j.ok){dbFormBanner3(j.error||'创建失败','err');return}
+  dbCloseTableForm();toast(j.message||'表已创建');
+  dbResetTable();await dbDatabases();
 }
 async function dbRun(){
   const sql=document.getElementById('db-sql').value;
